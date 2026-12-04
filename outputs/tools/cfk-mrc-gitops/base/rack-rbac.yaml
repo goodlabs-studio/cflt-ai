@@ -1,0 +1,29 @@
+# Rack awareness reads the node's region label, so the broker pods' service account needs
+# get/list on nodes and pods. Each region is its own Kubernetes cluster, so the cluster-scoped
+# names don't collide. Kustomize's namespace transformer rewrites the subject namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kafka
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kafka-rack-awareness
+rules:
+  - apiGroups: [""]
+    resources: [nodes, pods]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kafka-rack-awareness
+subjects:
+  - kind: ServiceAccount
+    name: kafka
+    namespace: default        # rewritten per region by kustomize
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kafka-rack-awareness

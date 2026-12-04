@@ -222,16 +222,17 @@ Brand fonts are rarely installed. For .docx/.pptx handed to others use **Arial**
 
 ## 11. Office deliverables (.docx / .pptx)
 
-These specs come from a GoodLabs client document and deck delivered in November 2026: a 10-page solution design and an 11-slide companion deck. Values were measured from the files. Copy them as written. When you're asked for documentation, use the Word spec. When a deck is asked for, use the PowerPoint spec. When both are asked for, make a matched pair (§11.4). Content and voice rules are in `WRITING.md`.
+These specs come from a GoodLabs client document and deck delivered in November 2026: a 10-page solution design and an 11-slide companion deck. Values were measured from the files. The page-1 opening, claim headings and state sections come from a GoodLabs two-page design brief delivered in October 2026, and were applied first to the Automatic Failover white paper (v0.5, November 2026). Copy them as written. When you're asked for documentation, use the Word spec. When a deck is asked for, use the PowerPoint spec. When both are asked for, make a matched pair (§11.4). Content and voice rules are in `WRITING.md`.
 
-**Issuing brand.** Every deliverable comes from exactly one issuing brand, and that brand is the only one represented. No client logo, no client branding and no other partner names appear anywhere, and no client is named as a template or reference source.
+**Issuing brand.** Every deliverable comes from one issuing brand: GoodLabs Studio by default, or Confluent when the user explicitly asks for it. The GoodLabs + IBM Confluent co-brand is used only when the user asks for it, and only those brands are represented. No client logo, no client branding and no other partner names appear anywhere, and no client is named as a template or reference source.
 
 | Issuing brand | When | Mark in header / deck cover | Wordmark | Byline name |
 |---|---|---|---|---|
-| **GoodLabs Studio** (default) | Unless the user says otherwise | `assets/brand/mark.png` | `assets/brand/logo-black.png` | GoodLabs Studio |
-| **IBM Confluent** | Only when the user asks for the deliverable to come from IBM Confluent | IBM Confluent logo file supplied by the user | Same file | IBM Confluent |
+| **GoodLabs Studio** (default) | Unless the user explicitly asks for Confluent | `assets/brand/mark.png` | `assets/brand/logo-black.png` | GoodLabs Studio |
+| **Confluent** | Only when the user explicitly asks for the deliverable to come from Confluent | `assets/brand/confluent-ibm-logo.png` | Same file | Confluent Professional Services. md2docx `--brand ibm` |
+| **GoodLabs + IBM Confluent** (co-brand) | Only when the user asks for both brands | `assets/brand/mark.png`, a gap, then `assets/brand/confluent-ibm-logo.png` at 0.40in tall | Same pair | Header label is the document type only; the logos name both brands. md2docx `--brand goodlabs+ibm` |
 
-GoodLabs logo files: `assets/brand/mark.png` (cloud mark only), `assets/brand/logo-black.png` (mark + wordmark, for light pages), `assets/brand/logo.svg`. Use them as they are. There's no IBM Confluent logo in the repo. Ask the user for the file, and until it arrives use the brand name as text in the logo's place. Never redraw, recolor or recreate any logo. Below, `<Brand>` means the issuing brand's name.
+GoodLabs logo files: `assets/brand/mark.png` (cloud mark only), `assets/brand/logo-black.png` (mark + wordmark, for light pages), `assets/brand/logo.svg`. Use them as they are. The IBM Confluent logo is `assets/brand/confluent-ibm-logo.png`: the official "Confluent, an IBM Company" lockup from the IBM newsroom announcement of the acquisition (2026-03-17), trimmed and given a transparent background, artwork unchanged. Use it for the IBM Confluent brand and the co-brand. Never redraw, recolor or recreate any logo. Below, `<Brand>` means the issuing brand's name.
 
 ### 11.1 Word document (light)
 
@@ -244,8 +245,9 @@ GoodLabs logo files: `assets/brand/mark.png` (cloud mark only), `assets/brand/lo
 | Element | Spec |
 |---|---|
 | Body | Arial 10.5pt, `#222222`, line spacing 1.25, 6pt after, left-aligned (never justified) |
-| H1 | `N. Title`. Arial Bold 17pt, `#0F172A`, 18pt before, 6pt after, sentence case |
-| H2 | `N.M Title`. Arial Bold 12.5pt, `#0F8FC2`, 10pt before, 4pt after, sentence case |
+| Eyebrow | Short caps label above the title or above a state heading: `TOPIC · SUBTOPIC` or `STATE N · NAME`. Arial Bold 8.5pt, `#0F8FC2`, letter-spaced, 12pt before, 1pt after, keep with next |
+| H1 | `N. Title`. Arial Bold 17pt, `#0F172A`, 18pt before, 6pt after, sentence case. Phrase it as the claim the section proves when it makes one ("2. Confluent runs the clusters, the platform team runs the path to them"). Apparatus sections keep plain labels: Purpose and summary, Implementation path, Failure modes, Points to plan for, Open questions, Next steps, Sources |
+| H2 | `N.M Title`. Arial Bold 12.5pt, `#0F8FC2`, 10pt before, 4pt after, sentence case. State sections use a claim ("5.3 Region A is lost, and the lag stays behind on cluster A") |
 | H3 (run-in) | Unnumbered label above a step list ("During the outage"). Arial Bold 10.5pt, `#0F172A` |
 | Bullets | `•`, indent 0.375in, hanging 0.19in, 4pt after, line spacing 1.2 |
 | Numbered steps | `1.` decimal, same indents. Use them only when order matters |
@@ -262,29 +264,35 @@ GoodLabs logo files: `assets/brand/mark.png` (cloud mark only), `assets/brand/lo
 - Phases: `Phase | Goal | Production impact | Rollback`
 - Plan-for items: `Topic | Detail`
 - Open questions: `Question | Owner | Why it matters`
+- Fit: `Use case | Why it fits | Ref` (good fit), `Configuration | Status | What <vendor> documents | Do instead | Covered in` (not supported as of <Month YYYY>; Status is Not supported or Not documented), `Case | What <vendor> states | Do instead | Ref` (poor fit)
+- Operations: `Situation | Body or command | Result`
+- Sources: `Ref | <Vendor> document | URL`, with the date the sources were checked in the paragraph above it
 
 **Header (every page).** The issuing brand's mark at top left, about 0.45in tall. Right-aligned in the same band: `<Brand> · <document type>` (for example `GoodLabs Studio · Solution Design` or `IBM Confluent · Migration Runbook`), Arial 9pt `#5B6478`, with ` · ` separators. No rule line.
 
 **Footer (every page).** Right-aligned: `<document title, short> · Page N`, Arial 9pt `#5B6478`, with N as a PAGE field. No client name and no "Confidential" marking.
 
 **No title page.** The document gets straight into it. Page 1 opens with:
-1. The document title: Arial Bold 20pt `#0F172A`, sentence case, 0pt before, 4pt after.
-2. One metadata line: `<Author>, <Brand> · Version X.Y · <Month YYYY> · <status>`, Arial 9.5pt `#5B6478`, 14pt after. Add `· Companion: <title>` when there is a companion document.
-3. Section 1 straight after.
+1. An eyebrow naming the subject: `CONFLUENT CLOUD AUTOMATIC FAILOVER · PRIVATELINK`.
+2. The document title, phrased as the design's claim, not its topic ("One call moves the data. The network moves the clients."). Arial Bold 20pt `#0F172A`, sentence case, 0pt before, 4pt after. The topic goes in the eyebrow and the footer short title.
+3. One metadata line: `<Author>, <Brand> · Version X.Y · <Month YYYY> · <status>`, Arial 9.5pt `#5B6478`, 14pt after. Add `· Companion: <title>` when there is a companion document.
+4. A design statement: two or three sentences, in body text, that a reader could stop after. What the design does, the one mechanism that makes it work, and the condition it depends on.
+5. Section 1 straight after.
 
 No client name, client logo or `<Client>` placeholder anywhere in the document. Refer to the client's teams by role ("the platform team", "app teams").
 
 **Body skeleton.** Use this for a design or solution document. Drop sections that don't apply; don't add filler to keep one.
-1. **Purpose and summary.** Situation in two or three sentences. The problem. "In short" followed by three to five bullets stating the proposal. One paragraph on the key insight. A `Topic | Type | Covered in` map table.
-2. **Current setup and the problem.** Figure 1 (current state). 2.1 What is deployed (table). 2.2 Why it fails. A recommendation callout, addressed to the team that closes it, for anything inferred and not verified. 2.3 Workarounds to avoid: bullets, each a bold sentence naming the workaround and then why it fails.
-3. **Target design.** One paragraph on what changes and what doesn't. Figure 2. Comparison table. 3.1 Rules (numbered rule list). 3.2 Why it works. 3.3 Client configuration (code block).
-4. **Process sections.** One per workflow (change process, operations). Each has a figure and its prose.
-5. **Failure modes.** One H2 per scenario. Steps go under H3 run-in labels ("During the outage", "When Region A is back"). End with a recommendation callout that says how each untested item is tested and by which team.
+1. **Purpose and summary.** Situation in two or three sentences, in our words, never the vendor's product description. The decision paragraph: what we recommend, for which workloads, which workloads take the alternative instead, and the exit criteria that would move them. "In short" followed by three to five bullets stating the proposal. One paragraph on the key insight. **1.1 Design rules** (numbered rule list), so the rules are on page 1 or 2, not buried in the target design. A `Topic | Type | Covered in` map table.
+2. **Current setup and the problem.** Figure 1 (current state). 2.1 What is deployed (table). 2.2 Why it fails. A recommendation callout, addressed to the team that closes it, for anything inferred and not verified. 2.3 Workarounds to avoid: bullets, each a bold sentence naming the workaround and then why it fails. For a white paper with no current state, this section explains how the resources fit together instead.
+3. **Target design or fit.** One paragraph on what changes and what doesn't. Figure 2. Comparison table. 3.1 Why it works. 3.2 Client configuration: operator-complete code blocks, one per role (shared connection and auth, producer, consumer), so a block copied on its own still connects. For a product evaluation, split fit into three tables: good fit (supported), not supported as of <Month YYYY> (configurations outside the vendor's documented support, including ones that look like they should work), and poor fit or explicitly excluded. Nothing undocumented goes in the good-fit table, and the not-supported table says to keep those configurations out of upper environments.
+4. **State or process sections.** When behavior changes by state (DR, failover, migration cutover, schema mode changes), give each state its own H2 in order, each preceded by an eyebrow (`STATE 1 · STEADY STATE`), with a claim heading, one or two sentences on what changed, one figure showing only that state, numbered steps under run-in labels where an operator acts, and one sentence on rollback. A table of the operations (`Situation | Body or command | Result`) can open the section. Otherwise, one H2 per workflow (change process, operations), each with a figure and its prose.
+5. **Failure modes.** One H2 per scenario. Steps go under H3 run-in labels ("During the outage", "When Region A is back"), numbered when order matters. Behavior seen only in a pilot is written as "In a pilot, …", never as documented behavior. End with a recommendation callout that says how each untested item is tested and by which team.
 6. **Alternative considered.** What it was, a criteria table, and a closing paragraph on when to revisit it.
-7. **Implementation path.** One paragraph on why the phases run in this order. A phase figure and a phase table. One H2 per phase with bullets, ending "Done when <exit criterion>."
+7. **Implementation path.** One paragraph on why the phases run in this order. A phase figure (optional) and a phase table (`Phase | Goal | Production impact | Rollback`, never without the last two columns). One H2 per phase, ending "Done when <exit criterion>."
 8. **Points to plan for** (`Topic | Detail`).
 9. **Open questions** (`Question | Owner | Why it matters`).
 10. **Next steps.** Numbered. Each step is something a named person or team will do.
+11. **Sources** (only when the document cites vendor documentation by number). One sentence with the date the sources were checked, then the `Ref | <Vendor> document | URL` table.
 
 ### 11.2 PowerPoint deck (dark)
 
@@ -349,6 +357,8 @@ Render diagrams as PNG and insert them as images. Don't build them from Office s
 | Font | Inter (fallback Arial), mono for config | Same |
 
 A diagram shows one state or one flow. For a before/during/after story, use columns in one figure ("Normal running · Region A down · …"), each with a one-line caption under it. Every figure in the document gets a numbered caption. In the deck, the slide title does that job.
+
+State figures (document §11.1 skeleton item 4) share one layout so a reader compares them at a glance: a panel labelled with the state in caps, the client and DNS (or registry) boxes in the top row, the two sites or clusters in the bottom row, the replication arrow between them, and a one-line gray caption at the bottom of the panel. Keep box positions identical across the set. Only badges, colors, arrow direction and the config lines change. Badges in use: `ACTIVE`, `MIRROR`, `READWRITE`, `IMPORT`, `UNREACHABLE`, `READ WINDOW`. Put a red note box inside the box that holds data at risk ("Unmirrored records: the lag at failure").
 
 ### 11.4 Matched document + deck
 

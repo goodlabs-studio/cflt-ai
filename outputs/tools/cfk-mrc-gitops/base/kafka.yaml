@@ -1,0 +1,46 @@
+# Broker CR shared by all regions. Overlays set broker-id-offset, replicas and the KRaft
+# dependency namespace. Everything that must agree cluster-wide stays here.
+apiVersion: platform.confluent.io/v1beta1
+kind: Kafka
+metadata:
+  name: kafka
+  annotations:
+    platform.confluent.io/broker-id-offset: "REGION_SETS_THIS"   # overlay patch; immutable after creation
+spec:
+  replicas: 0                                                    # overlay patch
+  image:
+    application: confluentinc/cp-server:8.4.1
+    init: confluentinc/confluent-init-container:3.4.1
+  dataVolumeCapacity: 100Gi
+  # Rack awareness is NOT automatic. Without this block broker.rack is a per-pod value and
+  # region placement constraints match nothing (tested). Needs the service account in rack-rbac.yaml.
+  rackAssignment:
+    nodeLabels: [topology.kubernetes.io/region]
+  oneReplicaPerNode: true          # required with rackAssignment: size each region's node pool >= brokers
+  podTemplate:
+    serviceAccountName: kafka
+  dependencies:
+    kRaftController:
+      clusterRef:
+        name: kraftcontroller
+        namespace: REGION_SETS_THIS                              # overlay patch; never change after creation
+  configOverrides:
+    server:
+      - confluent.balancer.enable=true
+      - min.insync.replicas=2
+      # Kept consistent with kraftcontroller.yaml, which is where it takes effect in KRaft.
+      # Failback should be a decision, not a timer. Run preferred leader election yourself.
+      - auto.leader.rebalance.enable=false
+      # 2.5-DC placement: 2 sync in each full region, 1 observer in the tiebreaker region,
+      # promoted into the ISR when a partition drops under min ISR.
+      - confluent.log.placement.constraints={"version":2,"replicas":[{"count":2,"constraints":{"rack":"east"}},{"count":2,"constraints":{"rack":"west"}}],"observers":[{"count":1,"constraints":{"rack":"central"}}],"observerPromotionPolicy":"under-min-isr"}
+      - confluent.offsets.topic.placement.constraints={"version":2,"replicas":[{"count":2,"constraints":{"rack":"east"}},{"count":2,"constraints":{"rack":"west"}}],"observers":[{"count":1,"constraints":{"rack":"central"}}],"observerPromotionPolicy":"under-min-isr"}
+      - confluent.transaction.state.log.placement.constraints={"version":2,"replicas":[{"count":2,"constraints":{"rack":"east"}},{"count":2,"constraints":{"rack":"west"}}],"observers":[{"count":1,"constraints":{"rack":"central"}}],"observerPromotionPolicy":"under-min-isr"}
+      # CFK sizes these from each region's own broker count (RF 1 with <3 brokers, tested).
+      # No default placement exists for them, so set RF explicitly.
+      - offsets.topic.replication.factor=4
+      - transaction.state.log.replication.factor=4
+      - default.replication.factor=4
+      - confluent.license.topic.replication.factor=3
+      - confluent.metrics.reporter.topic.replicas=3
+      - confluent.balancer.topic.replication.factor=3

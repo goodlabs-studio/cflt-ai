@@ -1,4 +1,5 @@
 -- pandoc Lua filter: WRITING.md §4 Markdown -> DESIGN.md §11.1 Word layout.
+--   **EYEBROW** (caps) -> Eyebrow style, optional above the title and above state headings
 --   # Title            -> document title (Title style)
 --   first paragraph    -> metadata line (Metadata style)
 --   ## 1. Section      -> Heading 1, ### 1.1 -> Heading 2
@@ -37,6 +38,11 @@ local function widths_for(tbl)
     w[c] = math.max(total[c], 1) / sum
     minw[c] = math.min((longest[c] * CHAR_IN + PAD_IN) / TEXT_WIDTH_IN, 0.45)
   end
+  -- Long unbreakable tokens (hostnames, commands) can ask for more than the page. Cap the
+  -- minimums at 90% of the width together so the table never runs past the margin.
+  local minsum = 0
+  for c = 1, ncol do minsum = minsum + minw[c] end
+  if minsum > 0.9 then for c = 1, ncol do minw[c] = minw[c] * 0.9 / minsum end end
   -- Raise narrow columns to their minimum and take the space from the others.
   for _ = 1, 5 do
     local fixed, free = 0, 0
@@ -47,6 +53,9 @@ local function widths_for(tbl)
     local scale = (1 - fixed) / free
     for c = 1, ncol do if w[c] > minw[c] then w[c] = w[c] * scale end end
   end
+  local wsum = 0
+  for c = 1, ncol do wsum = wsum + w[c] end
+  for c = 1, ncol do w[c] = w[c] / wsum end
   return w
 end
 
@@ -57,6 +66,30 @@ local function caption_from(block)
     if text:match("^Figure %d+%.") then return block.content[1].content end
   end
   return nil
+end
+
+-- An image with its caption on the very next line (no blank line) arrives as one Para:
+-- Image, SoftBreak, Emph("Figure N. ..."). Split it into a Figure plus the caption.
+local function inline_figure(block)
+  if block.t ~= "Para" then return nil end
+  local c = block.content
+  if #c == 3 and c[1].t == "Image" and (c[2].t == "SoftBreak" or c[2].t == "LineBreak") and c[3].t == "Emph" then
+    local text = stringify(c[3])
+    if text:match("^Figure %d+%.") then
+      local fig = pandoc.Figure({ pandoc.Plain({ c[1] }) }, { long = { pandoc.Plain(c[3].content) } })
+      return fig
+    end
+  end
+  return nil
+end
+
+-- Eyebrow: a paragraph that is only bold, all-caps text ("**STATE 1 · STEADY STATE**").
+local function is_eyebrow(block)
+  if block and block.t == "Para" and #block.content == 1 and block.content[1].t == "Strong" then
+    local text = stringify(block.content[1])
+    return text:match("%u") ~= nil and text:match("%l") == nil
+  end
+  return false
 end
 
 local function full_width(fig)
@@ -74,21 +107,36 @@ function Pandoc(doc)
   local out = pandoc.List()
   local i = 1
 
-  -- Title and metadata line.
-  if blocks[1] and blocks[1].t == "Header" and blocks[1].level == 1 then
-    doc.meta.title = pandoc.MetaInlines(blocks[1].content)
+  -- Optional eyebrow above the title, then title and metadata line.
+  if is_eyebrow(blocks[1]) and blocks[2] and blocks[2].t == "Header" and blocks[2].level == 1 then
+    out:insert(styled({ pandoc.Para(blocks[1].content[1].content) }, "Eyebrow"))
     i = 2
-    if blocks[2] and blocks[2].t == "Para" then
-      out:insert(styled({ blocks[2] }, "Metadata"))
-      i = 3
+  end
+  if blocks[i] and blocks[i].t == "Header" and blocks[i].level == 1 then
+    -- The title is rendered in the body, not by pandoc's template, so an eyebrow can precede it.
+    doc.meta.title = nil
+    out:insert(styled({ pandoc.Para(blocks[i].content) }, "Title"))
+    i = i + 1
+    if blocks[i] and blocks[i].t == "Para" then
+      out:insert(styled({ blocks[i] }, "Metadata"))
+      i = i + 1
     end
   end
 
   while i <= #blocks do
     local b = blocks[i]
-    if b.t == "Header" then
+    local inl = inline_figure(b)
+    if inl then
+      out:insert(full_width(inl))
+    elseif b.t == "Header" then
       b.level = math.max(b.level - 1, 1)
       out:insert(b)
+    elseif b.t == "Table" then
+      local w = widths_for(b)
+      for c = 1, #b.colspecs do b.colspecs[c] = { b.colspecs[c][1], w[c] } end
+      out:insert(b)
+    elseif is_eyebrow(b) then
+      out:insert(styled({ pandoc.Para(b.content[1].content) }, "Eyebrow"))
     elseif b.t == "Figure" then
       local cap = caption_from(blocks[i + 1])
       local fig = full_width(b)

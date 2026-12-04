@@ -317,3 +317,47 @@ resource "confluent_kafka_acl" "cdc_agent_write" {
   and plane B (cluster-scoped); a distinct SA per CDC agent.
 - **Guardrails:** `prevent_destroy` on environment/cluster/network; manual approval gate on the
   `platform` job; app teams only PR into `data/`.
+
+---
+
+## 9. Adding a Dedicated cluster to an existing PrivateLink network
+
+A Confluent Cloud network of type `PRIVATELINK` is bound to one environment, one region and one set of availability zones. Every Dedicated cluster created inside it reuses the network's PrivateLink access (registered accounts or subscriptions), the zonal service endpoints and the private DNS zone. The one-time network setup is paid once; the second and later clusters are a plane A change, not a network-team change.
+
+**What a new cluster in the same network needs:**
+- `confluent_kafka_cluster` with `dedicated {}`, the same `environment` and `region`, and `network { id = <existing network> }`. Multi-zone clusters need a network with three zones.
+- No new endpoints, subnet or DNS zone. The private zone's wildcard records (`*` plus one per zone, e.g. `*.az1` to `*.az3` on Azure) already cover the new cluster's bootstrap and broker hostnames. Verify by resolving the new bootstrap host from a client network and from the runner (§6 step 2).
+- Cluster-scoped items: API keys or role bindings, ACLs, and any firewall rules written against specific hostnames rather than IP ranges.
+- Egress PrivateLink endpoints for fully managed connectors are attached to the network, so a second cluster should be able to use them. This is inferred, not stated in the docs: test one connector before relying on it.
+
+**A CIDR shown on a PrivateLink network is not a blocker.** On Azure the network `cidr` field is optional for PrivateLink and is Confluent-side addressing; endpoints take IPs from existing customer subnets. The `/16` that constrains customer routing applies to VNet Peering networks only.
+
+**If the Console does not offer the network when creating a cluster,** check in order: cluster type is Dedicated (Enterprise uses gateways and access points, §5); same environment and region; network `phase` is `READY` and zone count matches the cluster's availability; quota headroom (below); permissions (EnvironmentAdmin or a network-scoped binding). Creating the cluster from the CLI or Terraform with the network ID set returns the actual error instead of a filtered dropdown:
+
+```bash
+# Fails with the real constraint (quota, zones, permissions) if the network can't take the cluster
+confluent kafka cluster create <name> --cloud <aws|azure|gcp> --region <same-region> \
+  --type dedicated --cku 1 --availability multi-zone \
+  --network <n-id> --environment <env-id>
+```
+
+**Default service quotas that cap how many clusters a network can hold:**
+
+| Scope | Resource | Default | Quota code |
+|---|---|---|---|
+| Network | Kafka clusters | 10 | none, raise through Support |
+| Network | Kafka cluster CKUs (sum across clusters) | 72 | none, raise through Support |
+| Network | Accounts or subscriptions allowed to create PrivateLink endpoints | 10 | `networking.max_private_link.per_network` |
+| Environment | Networks | 3 | `networking.max_network.per_environment` |
+| Environment | Kafka clusters | 20 | `kafka.max_kafka_clusters.per_env` |
+| Environment | Kafka CKUs | 50 | `kafka.max_ckus.per_env` |
+| Environment | Clusters pending creation at once | 3 | `kafka.max_pending_kafka_clusters.per_env` |
+| Cluster | CKUs (invoice or marketplace billing) | 24 | `kafka.max_ckus.per_cluster` |
+| Cluster | CKUs (credit card billing) | 4 | `kafka.max_ckus.per_cluster` |
+
+- The environment CKU quota (50) binds before the network CKU quota (72). Two 24-CKU clusters fit; a third needs an increase.
+- Cloud ceilings for a single Dedicated cluster: AWS 252 CKU, Google Cloud 152, Azure 100.
+- Quotas with a code can be checked live with `confluent service-quota list` or the Quotas API (`/service-quota/v1/applied-quotas`). Per-network cluster and CKU limits have no code; ask Support for the applied value.
+- Past 10 clusters, either request a network quota increase or create a second network. A second network repeats the full setup: PrivateLink access, one endpoint per zone, a new private DNS zone, resolver forwarding and egress endpoints.
+
+Source: Confluent Cloud docs, "Create Confluent Cloud Network on Azure", "Use Azure Private Link for Dedicated Clusters" and "Service Quotas for Confluent Cloud", checked 2026-11-23.

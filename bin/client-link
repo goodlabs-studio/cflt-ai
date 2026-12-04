@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# client-link: keep Markdown docs and tutorials in cflt-ai, symlinked from client folders.
+#
+#   bin/client-link adopt <client-folder>/<doc>.md <repo-dir> [<client> ...]
+#       Move a doc written in a client folder into the repo (with its <doc>-figures/ dir),
+#       then symlink it back into that folder and into any other client folders named.
+#   bin/client-link link <repo-dir>/<doc>.md <client> [<client> ...]
+#       Symlink an existing repo doc (and its figures dir) into one or more client folders.
+#
+# <client> is a folder name under the GoodLabs root (e.g. "Acme Bank"), optionally with a
+# subfolder ("Acme Bank/dr"). Word documents are never linked: run md2docx on the symlinked
+# .md and the .docx is written as a real file in the client folder.
+#
+# The repo copy must be fully generic. The org audit runs on it first, and nothing is moved
+# or linked if it reports a client name.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(dirname "$REPO")"   # ~/GoodLabs
+
+die() { echo "client-link: $*" >&2; exit 1; }
+
+audit() {
+  python3 "$REPO/tools/org_audit.py" "$1" >/dev/null 2>&1 \
+    || die "org audit flagged $1. Make it generic first (python3 tools/org_audit.py $1)."
+}
+
+# link_one <real path in repo> <dir in client folder>
+link_one() {
+  local src="$1" dir="$2" dst
+  dst="$dir/$(basename "$src")"
+  if [ -L "$dst" ]; then
+    [ "$(readlink "$dst")" = "$src" ] && { echo "ok      $dst"; return; }
+    die "$dst is a symlink to somewhere else ($(readlink "$dst")). Remove it first."
+  fi
+  if [ -e "$dst" ]; then
+    # Replace a real copy only when it is identical to the repo version.
+    if diff -rq "$src" "$dst" >/dev/null 2>&1; then
+      rm -rf -- "${dst:?}"
+    else
+      die "$dst exists and differs from the repo copy. Merge it into $src, then rerun."
+    fi
+  fi
+  ln -s "$src" "$dst"
+  echo "linked  $dst -> $src"
+}
+
+link_doc() {  # link_doc <repo md> <client>...
+  local md="$1"; shift
+  local figs="${md%.md}-figures"
+  for client in "$@"; do
+    local dir="$ROOT/$client"
+    [ -d "$dir" ] || die "no client folder: $dir"
+    link_one "$md" "$dir"
+    [ -d "$figs" ] && link_one "$figs" "$dir"
+  done
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  link)
+    [ $# -ge 2 ] || die "usage: client-link link <repo-doc.md> <client> [<client> ...]"
+    md="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; shift
+    [ -f "$md" ] && [ ! -L "$md" ] || die "$md is not a regular file"
+    case "$md" in "$REPO"/*) ;; *) die "$md is not inside $REPO" ;; esac
+    audit "$md"
+    link_doc "$md" "$@"
+    ;;
+  adopt)
+    [ $# -ge 2 ] || die "usage: client-link adopt <client-folder>/<doc>.md <repo-dir> [<client> ...]"
+    src="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; repodir="$2"; shift 2
+    [ -f "$src" ] && [ ! -L "$src" ] || die "$src is not a regular file (already linked?)"
+    case "$repodir" in /*) ;; *) repodir="$REPO/$repodir" ;; esac
+    case "$repodir" in "$REPO"/*) ;; *) die "$repodir is not inside $REPO" ;; esac
+    audit "$src"
+    mkdir -p "$repodir"
+    dst="$repodir/$(basename "$src")"
+    [ -e "$dst" ] && die "$dst already exists in the repo"
+    figs="${src%.md}-figures"
+    mv "$src" "$dst"
+    [ -d "$figs" ] && mv "$figs" "${dst%.md}-figures"
+    echo "moved   $src -> $dst"
+    client_dir="$(dirname "$src")"
+    link_doc "$dst" "${client_dir#"$ROOT"/}" "$@"
+    ;;
+  *)
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    exit 1
+    ;;
+esac

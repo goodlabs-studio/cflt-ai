@@ -1,0 +1,472 @@
+CONFLUENT CLOUD ONE-CLICK DR (AUTOMATIC FAILOVER) - STEP-BY-STEP GUIDE
+REST API only, Windows PowerShell (5.1 or 7+). No curl or jq needed.
+For two existing PrivateLink Dedicated clusters in the same organization.
+Linux version of this guide: cc-automatic-failover-rest-calls-linux.txt
+Checked against the Confluent Automatic Failover tutorial and the switchover/v1
+API spec on 2026-11-18. Not yet run end to end.
+
+How to use this guide
+- Do the steps in order. Each step says what it does, what to run, and what
+  you should see before you move on.
+- Paste one command at a time into the PowerShell window and read the output.
+- Values in <angle brackets> are yours to fill in. Keep the single quotes.
+- If a command fails, PowerShell prints the API's error message in red. Read
+  it before going on.
+
+
+==================================================================
+BEFORE YOU START
+==================================================================
+
+A. Pick the machine you'll work from.
+   It needs both of these:
+   - Internet access to https://api.confluent.cloud
+   - A PrivateLink connection (with private DNS) to BOTH clusters.
+     Steps 7 and 8 talk to each cluster's private address.
+     Confluent says link commands need access to the destination
+     cluster, so a machine that reaches only one region can't create
+     the second side of the link.
+
+B. Check these are true. If any is false, the pair will fail in step 9.
+   - Both clusters are Dedicated (or Enterprise) in the same organization.
+   - Both clusters are on PrivateLink, in two different regions that
+     Confluent lists as supported for private Cluster Linking.
+   - Fewer than 1,000 active consumer groups.
+   - No cluster links exist on either cluster yet. That includes links
+     from any other cluster into either of them: neither cluster may be
+     the destination of another link.
+   - Nothing is producing to or consuming from the secondary cluster.
+   For production use, also check that neither cluster is in AWS us-west-2.
+   Confluent excludes that region from production use while the feature
+   is in Limited Availability. The docs word it as a production restriction,
+   not a technical block.
+
+   The Console only shows the cluster link (Environments > Cluster links)
+   if your browser can reach the clusters over PrivateLink. The pair and
+   the global bootstrap have no Console page; check them with steps 10 and 11.
+
+C. In the Confluent Cloud Console (the only Console step):
+   1. Go to Accounts & access > Service accounts. Create "dr-admin-sa".
+   2. Give it the OrganizationAdmin role. (Or EnvironmentAdmin on both cluster
+      environments and on the environment that will hold the pair.)
+   3. Go to API keys. Create a key owned by dr-admin-sa with scope
+      "Cloud resource management". Copy the key and secret somewhere safe.
+
+D. Write down these IDs from the Console:
+   - Organization ID (Organization settings)
+   - Environment ID of the primary cluster, and of the secondary cluster
+   - Environment ID where the pair will live (usually the primary's)
+   - Cluster ID (lkc-...) of the primary and of the secondary
+
+E. PowerShell tips
+   - Windows PowerShell 5.1 only: run this once first, so HTTPS works:
+       [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+   - Don't type "curl" in 5.1. It's an alias for a different command. This
+     guide uses Invoke-RestMethod everywhere.
+   - Secrets stay in this window's memory. Close the window when you're done.
+
+
+==================================================================
+STEP 1. SET YOUR VARIABLES
+==================================================================
+
+What this does: stores your IDs and admin key for the rest of the session.
+
+Run (fill in your values):
+
+  $ORG = '<org-id>'
+  $PRIMARY_ENV = '<env-id>'
+  $SECONDARY_ENV = '<env-id>'
+  $PAIR_ENV = '<env-id>'
+  $PRIMARY_LKC = '<lkc-id>'
+  $SECONDARY_LKC = '<lkc-id>'
+  $CLOUD_API_KEY = '<cloud-api-key>'
+  $API = 'https://api.confluent.cloud'
+
+Then type the secret when prompted (it won't show on screen):
+
+  $CLOUD_API_SECRET = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString 'Cloud API secret')).Password
+
+Build the login header used by every Confluent Cloud call:
+
+  $CC = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("${CLOUD_API_KEY}:${CLOUD_API_SECRET}")) }
+
+Check the key works:
+
+  (Invoke-RestMethod -Headers $CC "$API/org/v2/environments").data.id
+
+You should see: a list of env-... IDs.
+If you see 401: the key or secret is wrong. If 403: the role is missing.
+
+
+==================================================================
+STEP 2. LOOK UP THE PRIMARY CLUSTER'S ADDRESSES
+==================================================================
+
+What this does: gets the primary's private bootstrap, private REST address
+and network ID.
+
+Run:
+
+  $P = Invoke-RestMethod -Headers $CC "$API/cmk/v2/clusters/${PRIMARY_LKC}?environment=$PRIMARY_ENV"
+  $P.spec.network.id
+  $P.spec.endpoints | ConvertTo-Json
+
+You should see: a network ID (n-...) and a list of endpoints. Find the entry
+whose connection_type is the PrivateLink one. Note its:
+  - kafka_bootstrap_endpoint  (looks like lkc-....private.confluent.cloud:9092)
+  - http_endpoint             (looks like https://lkc-....private.confluent.cloud:443)
+If the endpoints list is empty, use $P.spec.kafka_bootstrap_endpoint and
+$P.spec.http_endpoint instead.
+
+Save them (keep the https:// on the REST address):
+
+  $PRIMARY_BOOTSTRAP = '<host:9092>'
+  $PRIMARY_REST = '<https://host:443>'
+  $PRIMARY_NETWORK = '<n-id>'
+
+
+==================================================================
+STEP 3. LOOK UP THE SECONDARY CLUSTER'S ADDRESSES
+==================================================================
+
+What this does: same as step 2, for the secondary.
+
+Run:
+
+  $S = Invoke-RestMethod -Headers $CC "$API/cmk/v2/clusters/${SECONDARY_LKC}?environment=$SECONDARY_ENV"
+  $S.spec.network.id
+  $S.spec.endpoints | ConvertTo-Json
+
+Save them:
+
+  $SECONDARY_BOOTSTRAP = '<host:9092>'
+  $SECONDARY_REST = '<https://host:443>'
+  $SECONDARY_NETWORK = '<n-id>'
+
+
+==================================================================
+STEP 4. CHECK YOU CAN REACH BOTH CLUSTERS PRIVATELY
+==================================================================
+
+What this does: proves this machine has a working PrivateLink path to each
+cluster before you build anything.
+
+Run:
+
+  try { Invoke-WebRequest -UseBasicParsing "$PRIMARY_REST/kafka/v3/clusters/$PRIMARY_LKC" | Out-Null; 'reachable' } catch { $_.Exception.Message }
+  try { Invoke-WebRequest -UseBasicParsing "$SECONDARY_REST/kafka/v3/clusters/$SECONDARY_LKC" | Out-Null; 'reachable' } catch { $_.Exception.Message }
+
+You should see: a message containing 401 (Unauthorized) for both. That is
+good: the network works and only the login is missing.
+If you see a timeout, "No such host is known" or "could not be resolved":
+this machine can't reach that cluster privately. Fix routing or DNS, or use
+another machine. Don't go on.
+
+
+==================================================================
+STEP 5. CREATE THE LINK'S SERVICE ACCOUNT AND PERMISSIONS
+==================================================================
+
+What this does: creates a service account the cluster link runs as, and lets
+it manage both clusters.
+
+5a. Create the service account:
+
+  $CL_SA = (Invoke-RestMethod -Method Post -Headers $CC -ContentType 'application/json' "$API/iam/v2/service-accounts" -Body (@{ display_name = 'dr-link-sa'; description = 'Cluster link identity for DR pair' } | ConvertTo-Json)).id
+  $CL_SA
+
+You should see: an id like sa-......
+
+5b. Give it CloudClusterAdmin on the primary:
+
+  Invoke-RestMethod -Method Post -Headers $CC -ContentType 'application/json' "$API/iam/v2/role-bindings" -Body (@{ principal = "User:$CL_SA"; role_name = 'CloudClusterAdmin'; crn_pattern = "crn://confluent.cloud/organization=$ORG/environment=$PRIMARY_ENV/cloud-cluster=$PRIMARY_LKC" } | ConvertTo-Json)
+
+5c. And on the secondary:
+
+  Invoke-RestMethod -Method Post -Headers $CC -ContentType 'application/json' "$API/iam/v2/role-bindings" -Body (@{ principal = "User:$CL_SA"; role_name = 'CloudClusterAdmin'; crn_pattern = "crn://confluent.cloud/organization=$ORG/environment=$SECONDARY_ENV/cloud-cluster=$SECONDARY_LKC" } | ConvertTo-Json)
+
+You should see: an rb-... id for each. Wait about 30 seconds before step 6.
+New role bindings take a moment to apply.
+
+
+==================================================================
+STEP 6. CREATE THE LINK'S GLOBAL API KEY
+==================================================================
+
+What this does: creates one key the link uses on both clusters. It must be a
+Global key; a cluster-scoped key can't follow a failover.
+
+Run:
+
+  $K = Invoke-RestMethod -Method Post -Headers $CC -ContentType 'application/json' "$API/iam/v2/api-keys" -Body (@{ spec = @{ display_name = 'dr-link global key'; owner = @{ id = $CL_SA }; resource = @{ id = 'global' } } } | ConvertTo-Json -Depth 5)
+  $CL_API_KEY = $K.id
+  $CL_API_KEY_SECRET = $K.spec.secret
+  $CL_API_KEY
+
+You should see: the key ID. The secret is returned ONLY ONCE. Copy it into
+your password vault now:
+
+  $CL_API_KEY_SECRET
+
+Build the login header used by the cluster calls:
+
+  $CL = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("${CL_API_KEY}:${CL_API_KEY_SECRET}")) }
+
+
+==================================================================
+STEP 7. CONFIRM NEITHER CLUSTER HAS A LINK ALREADY
+==================================================================
+
+What this does: Automatic Failover allows only the one DR link. Any other
+link makes the pair fail.
+
+Run:
+
+  @((Invoke-RestMethod -Headers $CL "$PRIMARY_REST/kafka/v3/clusters/$PRIMARY_LKC/links").data).Count
+  @((Invoke-RestMethod -Headers $CL "$SECONDARY_REST/kafka/v3/clusters/$SECONDARY_LKC/links").data).Count
+
+You should see: 0 for both.
+If you see an authorization error: wait 30 seconds and retry (step 5 is still
+applying).
+If a number above 0: stop. Remove the existing link first (check its mirror
+topics aren't live before deleting).
+
+
+==================================================================
+STEP 8. CREATE THE BIDIRECTIONAL CLUSTER LINK
+==================================================================
+
+What this does: creates "dr-link" on both clusters. It mirrors every topic,
+consumer offsets and ACLs.
+
+IMPORTANT: create the primary side first. Only create the secondary side after
+the primary side succeeds. Creating both at once can give them different IDs,
+and the pair will fail with REMOTE_LINK_NOT_FOUND.
+
+8a. Load the link settings (paste this whole block once; it only sets
+variables):
+
+  $Jaas = 'org.apache.kafka.common.security.plain.PlainLoginModule required username="{0}" password="{1}";' -f $CL_API_KEY, $CL_API_KEY_SECRET
+  $LinkConfigs = @(
+    @{ name = 'link.mode'; value = 'BIDIRECTIONAL' }
+    @{ name = 'auto.create.mirror.topics.enable'; value = 'true' }
+    @{ name = 'auto.create.mirror.topics.filters'; value = '{"topicFilters": [{"name": "*","patternType": "LITERAL","filterType": "INCLUDE"}]}' }
+    @{ name = 'topic.config.sync.ms'; value = '1000' }
+    @{ name = 'consumer.offset.sync.enable'; value = 'true' }
+    @{ name = 'consumer.offset.group.filters'; value = '{"groupFilters": [{"name": "*","patternType": "LITERAL","filterType": "INCLUDE","topicTypes": ["LOCAL_MIRROR"]}]}' }
+    @{ name = 'consumer.offset.sync.ms'; value = '1000' }
+    @{ name = 'acl.sync.enable'; value = 'true' }
+    @{ name = 'acl.filters'; value = '{"aclFilters": [{"resourceFilter": {"resourceType": "any", "patternType": "any"}, "accessFilter": {"operation": "any", "permissionType": "any"}}]}' }
+    @{ name = 'acl.sync.ms'; value = '1000' }
+    @{ name = 'security.protocol'; value = 'SASL_SSL' }
+    @{ name = 'sasl.mechanism'; value = 'PLAIN' }
+    @{ name = 'sasl.jaas.config'; value = $Jaas }
+    @{ name = 'local.security.protocol'; value = 'SASL_SSL' }
+    @{ name = 'local.sasl.mechanism'; value = 'PLAIN' }
+    @{ name = 'local.sasl.jaas.config'; value = $Jaas }
+  )
+
+Check it loaded correctly (should print 16):
+
+  $LinkConfigs.Count
+
+8b. Create the link on the PRIMARY:
+
+  Invoke-RestMethod -Method Post -Headers $CL -ContentType 'application/json' "$PRIMARY_REST/kafka/v3/clusters/$PRIMARY_LKC/links?link_name=dr-link" -Body (@{ remote_cluster_id = $SECONDARY_LKC; configs = $LinkConfigs + @(@{ name = 'bootstrap.servers'; value = $SECONDARY_BOOTSTRAP }) } | ConvertTo-Json -Depth 5)
+
+You should see: no output. That means success.
+If you see a red error: stop and fix it before 8c.
+
+8c. Now create the link on the SECONDARY:
+
+  Invoke-RestMethod -Method Post -Headers $CL -ContentType 'application/json' "$SECONDARY_REST/kafka/v3/clusters/$SECONDARY_LKC/links?link_name=dr-link" -Body (@{ remote_cluster_id = $PRIMARY_LKC; configs = $LinkConfigs + @(@{ name = 'bootstrap.servers'; value = $PRIMARY_BOOTSTRAP }) } | ConvertTo-Json -Depth 5)
+
+8d. Check both sides:
+
+  Invoke-RestMethod -Headers $CL "$PRIMARY_REST/kafka/v3/clusters/$PRIMARY_LKC/links/dr-link" | Select-Object link_id, link_state, link_error
+  Invoke-RestMethod -Headers $CL "$SECONDARY_REST/kafka/v3/clusters/$SECONDARY_LKC/links/dr-link" | Select-Object link_id, link_state, link_error
+
+You should see: link_state ACTIVE on both, and the SAME link_id on both.
+It can take a few minutes to become ACTIVE. Re-run until it does.
+If the link_ids differ: delete the link on both clusters (step 15) and redo
+8b, then 8c.
+If it never becomes ACTIVE: note link_error. The link uses each cluster's
+PrivateLink bootstrap to reach the other; if that doesn't work, open a
+Confluent Support case.
+
+
+==================================================================
+STEP 9. CREATE THE SWITCHOVER PAIR
+==================================================================
+
+What this does: puts the two clusters and the link under one "pair" that
+knows which side is active and can fail over in one call.
+
+Before you run it: make sure nothing is connected to the secondary cluster.
+
+Run:
+
+  $EnvCrn = "crn://confluent.cloud/organization=$ORG/environment=$PAIR_ENV"
+  $SW = (Invoke-RestMethod -Method Post -Headers $CC -ContentType 'application/json' "$API/switchover/v1/switchover-pairs" -Body (@{ spec = @{ display_name = 'dr-pair'; environment_crn = $EnvCrn; members = @(@{ name = 'primary'; member_crn = "crn://confluent.cloud/organization=$ORG/environment=$PRIMARY_ENV/cloud-cluster=$PRIMARY_LKC" }, @{ name = 'secondary'; member_crn = "crn://confluent.cloud/organization=$ORG/environment=$SECONDARY_ENV/cloud-cluster=$SECONDARY_LKC" }); active_member = 'primary' } } | ConvertTo-Json -Depth 6)).id
+  $SW
+
+You should see: an id like sw-......
+
+
+==================================================================
+STEP 10. WAIT FOR THE PAIR TO BE READY
+==================================================================
+
+What this does: checks the pair's status.
+
+Run this every 30 seconds:
+
+  $R = Invoke-RestMethod -Headers $CC "$API/switchover/v1/switchover-pairs/${SW}?environment=$PAIR_ENV"; "phase=$($R.status.phase) active=$($R.spec.active_member)"; $R.status.conditions | ConvertTo-Json -Depth 5
+
+You should see: phase goes PROVISIONING, then READY_TO_FAILOVER.
+READY_TO_FAILOVER means one-click DR is set up.
+If phase is FAILED: read the conditions for the reason. A failed pair can't be
+fixed in place. Delete it (step 15), fix the cause, and redo step 9.
+
+
+==================================================================
+STEP 11. (OPTIONAL) CREATE THE GLOBAL BOOTSTRAP
+==================================================================
+
+Skip this step if clients will switch to DR by changing their
+bootstrap.servers themselves. The pair works without it. That's our
+reading of the API, not a documented mode; the step 13 test confirms it.
+
+Do this step if you want clients to follow failover automatically. It needs:
+- Kafka clients version 4.0 or later.
+- Client networks can reach BOTH clusters' PrivateLink endpoints.
+- Both clusters' private DNS zones resolve from every client network.
+- Client DNS can resolve *.global.glb.confluent.cloud over public DNS.
+  On-premises resolvers need a conditional forwarder for that zone.
+- Proxies and firewalls pass TLS SNI unchanged. Rewriting SNI breaks failover.
+- Security groups or NSGs on both clusters' endpoints allow 443 and 9092
+  from every client network.
+
+11a. Get the full network IDs (CRNs) for both clusters:
+
+  $PRIMARY_NETWORK_CRN = (Invoke-RestMethod -Headers $CC "$API/networking/v1/networks/${PRIMARY_NETWORK}?environment=$PRIMARY_ENV").metadata.resource_name
+  $SECONDARY_NETWORK_CRN = (Invoke-RestMethod -Headers $CC "$API/networking/v1/networks/${SECONDARY_NETWORK}?environment=$SECONDARY_ENV").metadata.resource_name
+  $PRIMARY_NETWORK_CRN; $SECONDARY_NETWORK_CRN
+
+You should see: two lines starting crn://confluent.cloud/...
+
+11b. Create the endpoint pair:
+
+  $SE = (Invoke-RestMethod -Method Post -Headers $CC -ContentType 'application/json' "$API/switchover/v1/switchover-endpoints" -Body (@{ spec = @{ display_name = 'dr-pair-endpoint'; parent_resource_crn = "crn://confluent.cloud/organization=$ORG/environment=$PAIR_ENV/switchover-pair=$SW"; endpoints = @(@{ name = 'primary-ep'; endpoint_filter = @{ type = 'private'; network_crn = $PRIMARY_NETWORK_CRN } }, @{ name = 'secondary-ep'; endpoint_filter = @{ type = 'private'; network_crn = $SECONDARY_NETWORK_CRN } }) } } | ConvertTo-Json -Depth 6)).id
+  $SE
+
+(Enterprise clusters using access points: replace network_crn with
+access_point_crn and use the access point CRNs.)
+
+You should see: an id like se-......
+
+11c. Check it until it shows READY:
+
+  Invoke-RestMethod -Headers $CC "$API/switchover/v1/switchover-endpoints/${SE}?environment=$PAIR_ENV" | ConvertTo-Json -Depth 6
+
+11d. Build the global bootstrap. No API returns it; it's made from the two IDs:
+
+  "glkc-$SW-$SE.global.glb.confluent.cloud:9092"
+
+This is the only bootstrap clients should use. Never put it in the cluster
+link settings.
+
+
+==================================================================
+STEP 12. GIVE CLIENTS ACCESS ON BOTH CLUSTERS
+==================================================================
+
+- RBAC role bindings do NOT copy across the link. Create every client role
+  binding on both clusters (same call as step 5b, with the client's
+  service account and role).
+- ACLs DO copy across the link.
+- Clients must use a Global API key or OAuth.
+
+Client settings when using the global bootstrap (step 11):
+
+  bootstrap.servers=glkc-<sw-id>-<se-id>.global.glb.confluent.cloud:9092
+  metadata.recovery.strategy=rebootstrap
+  metadata.recovery.rebootstrap.trigger.ms=30000
+
+Without step 11: clients use the primary's bootstrap, and switch to the
+secondary's bootstrap (from step 3) on failover.
+
+
+==================================================================
+STEP 13. TEST: PLANNED FAILOVER AND FAILBACK
+==================================================================
+
+13a. Make a test topic on the primary:
+
+  Invoke-RestMethod -Method Post -Headers $CL -ContentType 'application/json' "$PRIMARY_REST/kafka/v3/clusters/$PRIMARY_LKC/topics" -Body (@{ topic_name = 'dr-test'; partitions_count = 3 } | ConvertTo-Json) | Select-Object topic_name
+
+13b. Check it mirrored to the secondary (may take a minute):
+
+  Invoke-RestMethod -Headers $CL "$SECONDARY_REST/kafka/v3/clusters/$SECONDARY_LKC/links/dr-link/mirrors/dr-test" | Select-Object mirror_status, mirror_lags
+
+You should see: mirror_status ACTIVE.
+
+13c. Start a Kafka producer and consumer on dr-test (Kafka 4.0+ client, using
+the global bootstrap or the primary bootstrap). Leave them running.
+
+13d. Fail over to the secondary (planned, no data loss):
+
+  Invoke-RestMethod -Method Post -Headers $CC -ContentType 'application/json' "$API/switchover/v1/switchover-pairs/${SW}:failover" -Body (@{ spec = @{ environment_crn = $EnvCrn; active_member = 'secondary'; failover_type = 'PLANNED' } } | ConvertTo-Json)
+
+Then run the step 10 check until phase is READY_TO_FAILOVER and active is
+"secondary". Note how long clients take to resume.
+
+13e. Fail back to the primary:
+
+  Invoke-RestMethod -Method Post -Headers $CC -ContentType 'application/json' "$API/switchover/v1/switchover-pairs/${SW}:failover" -Body (@{ spec = @{ environment_crn = $EnvCrn; active_member = 'primary'; failover_type = 'PLANNED' } } | ConvertTo-Json)
+
+Then run the step 10 check until phase is READY_TO_FAILOVER and active is
+"primary".
+
+Pass: both failovers complete, consumers see no gaps (duplicates are OK).
+
+
+==================================================================
+STEP 14. IN A REAL OUTAGE (PRIMARY DOWN)
+==================================================================
+
+14a. Unplanned failover. Promotes the secondary at once. Data not yet mirrored
+is not on the secondary.
+
+  Invoke-RestMethod -Method Post -Headers $CC -ContentType 'application/json' "$API/switchover/v1/switchover-pairs/${SW}:failover" -Body (@{ spec = @{ environment_crn = $EnvCrn; active_member = 'secondary'; failover_type = 'UNPLANNED' } } | ConvertTo-Json)
+
+Run the step 10 check until phase is READY_TO_RESTORE.
+
+14b. When the primary is back: recover any data that exists only on it FIRST
+(needs Confluent Support to allow-list consumers on the passive cluster).
+
+14c. Restore. WARNING: permanently deletes unmirrored data on the old primary.
+
+  Invoke-RestMethod -Method Post -Headers $CC -ContentType 'application/json' "$API/switchover/v1/switchover-pairs/${SW}:failover" -Body (@{ spec = @{ environment_crn = $EnvCrn; failover_type = 'RESTORE' } } | ConvertTo-Json)
+
+Run the step 10 check until phase is READY_TO_FAILOVER.
+
+14d. Fail back with the step 13e call.
+
+
+==================================================================
+STEP 15. REMOVE EVERYTHING (if needed)
+==================================================================
+
+Clusters and data stay. Delete in this order:
+
+  Invoke-RestMethod -Method Delete -Headers $CC "$API/switchover/v1/switchover-endpoints/${SE}?environment=$PAIR_ENV"
+  Invoke-RestMethod -Method Delete -Headers $CC "$API/switchover/v1/switchover-pairs/${SW}?environment=$PAIR_ENV"
+  Invoke-RestMethod -Method Delete -Headers $CL "$SECONDARY_REST/kafka/v3/clusters/$SECONDARY_LKC/links/dr-link"
+  Invoke-RestMethod -Method Delete -Headers $CL "$PRIMARY_REST/kafka/v3/clusters/$PRIMARY_LKC/links/dr-link"
+
+(Skip the first line if you didn't do step 11. If the pair delete says the
+endpoint must go first, wait a moment and retry.)
+
+Then delete the Global and Cloud API keys in the Console when you're done.

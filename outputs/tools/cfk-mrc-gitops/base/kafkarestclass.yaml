@@ -1,0 +1,11 @@
+# Every region gets a KafkaRestClass named "default" so topic CRs reconcile through the local
+# brokers wherever ownership lands. Without one, CFK refuses RF tracking; with RBAC it can't
+# reconcile topics at all. Add authentication here for an RBAC/mTLS cluster.
+apiVersion: platform.confluent.io/v1beta1
+kind: KafkaRestClass
+metadata:
+  name: default
+spec:
+  kafkaClusterRef:
+    name: kafka
+    namespace: REGION_SETS_THIS   # overlay patch

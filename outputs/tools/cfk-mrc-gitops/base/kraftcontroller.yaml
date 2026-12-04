@@ -1,0 +1,37 @@
+# One KRaft controller per region. All regions form ONE quorum, so clusterID and
+# controllerQuorumVoters must be identical everywhere: that's why they live in base.
+# Region overlays set only broker-id-offset (must equal the region's nodeId below).
+apiVersion: platform.confluent.io/v1beta1
+kind: KRaftController
+metadata:
+  name: kraftcontroller
+  annotations:
+    platform.confluent.io/broker-id-offset: "REGION_SETS_THIS"   # overlay patch; immutable after creation
+spec:
+  replicas: 1
+  # Same ID in every region. Generate once with `kafka-storage random-uuid` (22 chars, the CRD
+  # enforces the length), commit it, never change it. The value below is a placeholder.
+  clusterID: CHANGEME-KRAFT-CLUSTER
+  image:
+    application: confluentinc/cp-server:8.4.1
+    init: confluentinc/confluent-init-container:3.4.1
+  dataVolumeCapacity: 10Gi
+  listeners:
+    # CFK 3.2+: advertise resolvable endpoints so controllers in other regions can register (KAFKA-20380).
+    advertisedListenersEnabled: true
+  # Static quorum shown. For a new build prefer dynamic quorum (CFK docs); a static voter rebuilt
+  # on an empty disk rejoins without any warning (tested in the 2026-11-25 sandbox).
+  # Endpoints assume internal listeners + flat pod networking + cross-cluster DNS.
+  # With external access, replace with each controller's external FQDN.
+  controllerQuorumVoters:
+    - {brokerEndpoint: kraftcontroller-0.kraftcontroller.east.svc.cluster.local:9074, nodeId: 9990}
+    - {brokerEndpoint: kraftcontroller-0.kraftcontroller.west.svc.cluster.local:9074, nodeId: 9992}
+    - {brokerEndpoint: kraftcontroller-0.kraftcontroller.central.svc.cluster.local:9074, nodeId: 9994}
+  configOverrides:
+    server:
+      # SBC runs on the controllers in KRaft. Keep RF changes off on an MRC: placement owns replica
+      # count, and a CR spec.replicas mismatch should never move replicas.
+      - confluent.balancer.replication.factor.change.enabled=false
+      # The controller runs the leader-imbalance check in KRaft, so failback is controlled HERE.
+      # Set only on brokers, leaders still failed back about 30 s after a rebuilt region rejoined (tested).
+      - auto.leader.rebalance.enable=false

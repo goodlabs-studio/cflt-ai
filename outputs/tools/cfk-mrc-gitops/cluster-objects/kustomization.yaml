@@ -1,0 +1,13 @@
+# Cluster-scoped Kafka objects. Applied to exactly ONE region (the owner) by
+# argocd/cluster-objects-app.yaml. Never add this path to a region overlay: identical copies in
+# two regions fight under drift correction, and deleting a duplicate deletes the topic cluster-wide (tested).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - topics/payments.transaction.completed.yaml
+  - topics/customer.profile.updated.yaml
+  - rolebindings/payments-producer.yaml
+commonAnnotations:
+  # Safe ONLY because this folder is applied in one region. Turn it off on the old owner's
+  # CRs before moving ownership.
+  platform.confluent.io/enable-drift-correction: "true"

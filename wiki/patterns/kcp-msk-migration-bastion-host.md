@@ -4,7 +4,7 @@ tags: [kcp kafka msk migration bastion-host terraform iam confluent-cloud cluste
 sources: [raw/repos/kcp-bastion-migration-usage.md]
 related: [patterns/dr-cluster-linking, concepts/cluster-linking-topology, concepts/confluent-cloud-private-networking, patterns/yaml-topic-rbac-admin-tool, concepts/confluent-gateway, patterns/terraform-cicd-confluent-private-networking]
 confidence: medium
-last_updated: 2026-09-16
+last_updated: 2026-12-02
 last_validated: 2026-09-16
 ---
 
@@ -18,10 +18,12 @@ Tool"; some hand-written notes in the wild instead gloss it as "Kafka Cloud
 Provisioner," which is not the documented name) — is Confluent's CLI for
 migrating Apache Kafka deployments (AWS MSK, or any Kafka-API-compatible
 source) to Confluent Cloud. Its most frequent real-world use here is not the
-full multi-stage migration — it's the standalone `kcp create-asset
-bastion-host` command, used to stand up a disposable, fully pre-installed
-EC2 (KCP, Terraform, Confluent CLI, Kafka CLI) inside the source MSK VPC in
-minutes, without hand-provisioning a jump box. Everything KCP generates is
+full multi-stage migration — it's the standalone `kcp iac bastion-host
+generate` command (named `kcp create-asset bastion-host` before KCP v0.10.0),
+used to stand up a disposable EC2 inside the source MSK VPC in minutes, without
+hand-provisioning a jump box. KCP's v0.11.1 docs say the instance comes with the
+`kcp` binary pre-installed; other tools (Terraform, Confluent CLI, Kafka CLI)
+aren't documented, so check for them on the host. Everything KCP generates is
 Terraform — nothing is provisioned until `terraform apply` runs.
 
 ## Pattern
@@ -33,7 +35,7 @@ confirm: for private-network clusters, `kcp` must run from a bastion host or
 jump server inside the same VPC — the AWS management API alone (which is
 reachable from anywhere) is not enough, because discovery/scan/migration
 stages need direct Kafka Admin API access to the brokers themselves. If you
-don't already have a jump host in that VPC, `kcp create-asset bastion-host`
+don't already have a jump host in that VPC, `kcp iac bastion-host generate`
 provisions one for you.
 
 ### Quick-provision architecture (the primary use case)
@@ -41,11 +43,11 @@ provisions one for you.
 ```mermaid
 flowchart TD
     op["Operator (laptop or existing jump host)"]
-    cmd["kcp create-asset bastion-host --vpc-id --region --bastion-host-cidr"]
+    cmd["kcp iac bastion-host generate --vpc-id --region --bastion-host-cidr"]
     tf["Generated Terraform (bastion_host/)"]
     apply["terraform init && terraform apply"]
     subgraph vpc["MSK VPC"]
-        bastion["Bastion EC2 (Amazon Linux 2023)\nKCP + Terraform + Confluent CLI + Kafka CLI pre-installed"]
+        bastion["Bastion EC2 (Amazon Linux 2023)\nkcp pre-installed"]
         msk[("MSK cluster")]
         sg["Security group\nSSH scoped to EC2 Instance Connect IP range"]
         igw["Internet Gateway (new or --existing-internet-gateway)"]
@@ -62,7 +64,7 @@ flowchart TD
 ### Standing up the bastion
 
 ```bash
-kcp create-asset bastion-host \
+kcp iac bastion-host generate \
   --region us-east-1 \
   --vpc-id vpc-xxxxxxxx \
   --bastion-host-cidr 10.0.255.0/24 \
@@ -84,12 +86,13 @@ security group whose SSH ingress is scoped to AWS's own **EC2 Instance
 Connect** IP range (fetched live from `ip-ranges.amazonaws.com` for the
 target region, not opened to `0.0.0.0/0`) plus an explicit CIDR/SG rule from
 `--security-group-ids`; and route table/IGW wiring. If `--security-group-ids`
-is passed, KCP skips creating its own SG entirely and reuses the ones given —
-useful when your environment already has an approved SG for migration hosts.
+is passed, KCP takes the existing SGs given; its docs don't say whether it
+then skips creating its own, so check the plan — useful when your environment
+already has an approved SG for migration hosts.
 
 > ⚠️ unverified — KCP's own default-generated IAM role for the bastion
 > attaches AWS-managed `PowerUserAccess` plus a broad inline `iam:CreateRole`/
-> `iam:*Policy*` statement (so later `create-asset` stages can self-provision
+> `iam:*Policy*` statement (so later `kcp iac` stages can self-provision
 > IAM without extra steps). This is convenience-first, not least-privilege;
 > confluent-docs does not publish or endorse a specific bastion IAM policy,
 > so treat this as an observed default to tighten, not a documented baseline.
@@ -97,7 +100,7 @@ useful when your environment already has an approved SG for migration hosts.
 ### Two-hop pattern when a jump host already exists
 
 If a jump host already exists in the MSK VPC, install the `kcp` binary there
-first, then run `kcp create-asset bastion-host` **from** that jump host to
+first, then run `kcp iac bastion-host generate` **from** that jump host to
 get a clean, dedicated, pre-installed migration EC2 — instead of hand
 installing Terraform/Confluent CLI/Kafka CLI onto the existing jump host
 directly. SSH to the new bastion happens from the jump host, so port 22 never
@@ -123,7 +126,7 @@ aws ec2 authorize-security-group-ingress \
 | Tier | Covers | Key statements |
 |---|---|---|
 | Discovery-only | `kcp discover`, `kcp scan` | `MSKDiscovery` (`kafka:List*`/`Describe*`/`Get*`) — matches the AWS-API permissions confluent-docs documents for `kcp discover`. Add IAM-auth `kafka-cluster:Connect/DescribeCluster/DescribeTopic/DescribeGroup` only if MSK auth is IAM (SCRAM/mTLS clusters use a credentials file instead, no extra IAM needed) |
-| Full `kcp-bastion-policy` | `create-asset bastion-host`, `migration-infra`, topic/ACL/schema/connector migration | Adds `EC2ReadOnly` plus per-resource EC2 management (subnet, SG, route table, instance, key pair, NAT gateway, IGW), `iam:PassRole` scoped to the bastion role, optional `GlueSchemaRegistry` |
+| Full `kcp-bastion-policy` | `iac bastion-host generate`, `iac migration-infra generate`, topic/ACL/schema/connector migration | Adds `EC2ReadOnly` plus per-resource EC2 management (subnet, SG, route table, instance, key pair, NAT gateway, IGW), `iam:PassRole` scoped to the bastion role, optional `GlueSchemaRegistry` |
 | Connector migration add-on | Stage 08 only | `kafkaconnect:CreateConnector`/etc., S3 access to the plugin bucket, `iam:PassRole` to a separate MSK Connect execution role (conditioned on `iam:PassedToService = kafkaconnect.amazonaws.com`) |
 
 > ⚠️ unverified — the exact EC2/IAM action lists in the full `kcp-bastion-policy`
@@ -141,11 +144,11 @@ If port 22 is blocked entirely, attach the AWS-managed
 ```mermaid
 flowchart LR
     d["Discovery\nkcp discover / kcp scan clusters"]
-    t["Target Infra\nkcp create-asset target-infra"]
+    t["Target Infra\nkcp iac target-infra generate"]
     p["PNI Connectivity\n(manual, CC Console)"]
-    m["Migration Infra\nkcp create-asset migration-infra"]
-    top["Topic Migration\nkcp create-asset migrate-topics"]
-    acl["ACL Migration\nkcp create-asset migrate-acls"]
+    m["Migration Infra\nkcp iac migration-infra generate"]
+    top["Topic Migration\nkcp iac topics generate"]
+    acl["ACL Migration\nkcp iac acls kafka|iam generate"]
     cut["Cutover\nconfluent kafka mirror promote"]
 
     d --> t --> p --> m --> top --> acl --> cut
@@ -182,8 +185,8 @@ Console PNI gateway.
 ## When to Use
 
 - You need fast, throwaway access to a Kafka cluster inside a private VPC
-  (most MSK clusters) without hand-configuring a jump box — `kcp create-asset
-  bastion-host` on its own, independent of running any other migration stage.
+  (most MSK clusters) without hand-configuring a jump box — `kcp iac
+  bastion-host generate` on its own, independent of running any other migration stage.
 - You're running an actual MSK → Confluent Cloud migration and need the
   bastion as the first infrastructure step before discovery/scan can reach
   the brokers.
@@ -193,13 +196,12 @@ Console PNI gateway.
 
 ## Caveats
 
-- KCP never attaches an IAM role/instance profile to the bastion for you —
-  that's always a manual `aws iam create-role`/`attach-role-policy` step
-  before running any `kcp` command from the host.
-- KCP's own default-generated bastion IAM role is broad
-  (`PowerUserAccess` + self-service IAM management) — tighten it per the
-  tiered policies above if your environment has any least-privilege
-  requirement.
+- KCP's v0.11.1 docs list no IAM role or instance profile for the bastion,
+  and the apply permissions they list include no `iam:` actions — attaching a
+  role is a manual `aws iam create-role`/`attach-role-policy` step before
+  running any `kcp` command that needs AWS permissions from the host.
+- ⚠️ unverified — if a broad role (`PowerUserAccess` + self-service IAM) is
+  in use, as observed earlier, tighten it per the tiered policies above.
 - `kcp discover` against a SCRAM-authenticated MSK cluster will attempt
   IAM-based topic listing and get a 403 — expected, not a misconfiguration;
   topic detail fills in later during `kcp scan clusters` via the credentials

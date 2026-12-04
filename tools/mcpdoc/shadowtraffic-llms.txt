@@ -1,11 +1,12 @@
 # ShadowTraffic
 
-> ShadowTraffic is a containerized service (`shadowtraffic/shadowtraffic`) for declaratively generating synthetic data into Kafka, relational databases, cloud storage, webhooks, and other backends from a single JSON config, driven by `_gen` functions instead of a hand-written producer. Third-party commercial product — docs.shadowtraffic.io is the authoritative source, no vendor MCP/llms.txt of its own (this file is hand-maintained from the site's sitemap.xml).
+> ShadowTraffic is a containerized service (`shadowtraffic/shadowtraffic`) for declaratively generating synthetic data into Kafka, relational databases, cloud storage, webhooks, and other backends from a single JSON config, driven by `_gen` functions instead of a hand-written producer. Third-party commercial product — docs.shadowtraffic.io is the authoritative source, no vendor MCP/llms.txt of its own (this file is regenerated from the site's sitemap.xml by tools/mcpdoc/refresh_shadowtraffic_index.py).
 
 ## Getting started
 - [Home](https://docs.shadowtraffic.io/)
 - [Cheatsheet](https://docs.shadowtraffic.io/cheatsheet/)
 - [Overview](https://docs.shadowtraffic.io/overview/)
+- [Profiler](https://docs.shadowtraffic.io/profiler/)
 - [Quickstart](https://docs.shadowtraffic.io/quickstart/)
 - [Studio](https://docs.shadowtraffic.io/studio/)
 - [Video Guides](https://docs.shadowtraffic.io/video-guides/)

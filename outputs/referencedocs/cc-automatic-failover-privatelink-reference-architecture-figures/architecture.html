@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<!-- Source for architecture.png. Render: Chrome headless, 1920x1240 (see DESIGN.md 11.3). -->
+<html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1920px;height:1240px;background:#fff;font-family:Inter,Arial,Helvetica,sans-serif;color:#0F172A;position:relative}
+.zone{position:absolute;border:1px solid #C9D3DE;border-radius:14px;background:#F3F7FA}
+.zone .cap{position:absolute;left:24px;top:18px;font-weight:700;letter-spacing:2px;font-size:19px}
+.zone .cap span{font-weight:400;letter-spacing:0;color:#5B6478;margin-left:14px;font-size:18px}
+.sub{position:absolute;border:1px solid #C9D3DE;border-radius:10px;background:#fff}
+.sub .cap{position:absolute;left:18px;top:12px;font-weight:700;letter-spacing:1.5px;font-size:15px;color:#5B6478}
+.box{position:absolute;border:1.5px solid #5B6478;border-radius:6px;background:#fff;padding:14px 18px}
+.box h3{font-size:21px;font-weight:700;margin-bottom:5px;display:flex;align-items:center;justify-content:space-between}
+.box .d{color:#5B6478;font-size:16px;margin-bottom:8px}
+.box .m{font-family:Menlo,Consolas,monospace;font-size:13.5px;line-height:1.6;color:#0F172A;white-space:nowrap}
+.blue{border-color:#0F8FC2;background:#EBF5FB}
+.green{border-color:#1E9E5A;background:#EAF6EF}
+.amber{border-color:#D98E04;background:#FEF6E6}
+.badge{font-size:12px;font-weight:700;letter-spacing:1px;color:#fff;border-radius:12px;padding:4px 11px}
+.b-blue{background:#0F8FC2}.b-green{background:#1E9E5A}.b-gray{background:#5B6478}
+.lbl{position:absolute;font-size:15px;font-weight:700;background:#fff;padding:2px 8px;text-align:center;line-height:1.35}
+.lbl small{display:block;font-weight:400;color:#5B6478;font-size:14px}
+.onzone{background:#F3F7FA}
+svg{position:absolute;left:0;top:0}
+</style></head><body>
+
+<!-- Customer side -->
+<div class="zone" style="left:30px;top:30px;width:760px;height:1180px">
+  <div class="cap">CUSTOMER CLOUD ACCOUNTS<span>built by the platform and network teams</span></div>
+</div>
+
+<div class="box amber" style="left:60px;top:90px;width:700px;height:170px">
+  <h3>Platform team (DR operator)</h3>
+  <div class="d">Runs every failover operation as one REST call to the control plane</div>
+  <div class="m">POST /switchover/v1/switchover-pairs/{sw}:failover<br>failover_type: PLANNED | UNPLANNED | RESTORE</div>
+</div>
+
+<div class="box" style="left:60px;top:300px;width:700px;height:400px">
+  <h3>Client network, region A</h3>
+  <div class="d">Kafka 4.0+ producers and consumers</div>
+  <div class="m">bootstrap.servers=glkc-&lt;sw&gt;-&lt;se&gt;.global.glb.confluent.cloud:9092<br>auth: Global API key or OAuth (valid on both clusters)<br>metadata.recovery.strategy=rebootstrap</div>
+  <div class="d" style="margin-top:14px;margin-bottom:4px;font-weight:700;color:#0F172A">Network path to both regions</div>
+  <div class="m">PrivateLink endpoint into region A network<br>PrivateLink endpoint or routed path to region B<br>private DNS zones: cluster A and cluster B hostnames<br>resolvers forward *.global.glb.confluent.cloud to public DNS</div>
+</div>
+
+<div class="box" style="left:60px;top:800px;width:700px;height:380px">
+  <h3>Client network, region B</h3>
+  <div class="d">Kafka 4.0+ producers and consumers, same client config</div>
+  <div class="m">bootstrap.servers=glkc-&lt;sw&gt;-&lt;se&gt;.global.glb.confluent.cloud:9092<br>auth: Global API key or OAuth (valid on both clusters)</div>
+  <div class="d" style="margin-top:14px;margin-bottom:4px;font-weight:700;color:#0F172A">Network path to both regions</div>
+  <div class="m">PrivateLink endpoint into region B network<br>PrivateLink endpoint or routed path to region A<br>private DNS zones: cluster A and cluster B hostnames<br>resolvers forward *.global.glb.confluent.cloud to public DNS</div>
+</div>
+
+<!-- Confluent side -->
+<div class="zone" style="left:1060px;top:30px;width:830px;height:1180px">
+  <div class="cap">CONFLUENT CLOUD<span>run by Confluent</span></div>
+</div>
+
+<div class="sub" style="left:1090px;top:80px;width:770px;height:340px;background:#fff">
+  <div class="cap">CONTROL PLANE · api.confluent.cloud and public DNS</div>
+</div>
+<div class="box amber" style="left:1110px;top:120px;width:235px;height:280px">
+  <h3>Switchover pair</h3>
+  <div class="d">sw-… · runs every failover</div>
+  <div class="m">primary:<br>&nbsp;cluster A CRN<br>secondary:<br>&nbsp;cluster B CRN<br>phase:<br>&nbsp;READY_TO_FAILOVER</div>
+</div>
+<div class="box" style="left:1360px;top:120px;width:235px;height:280px">
+  <h3>Switchover endpoint</h3>
+  <div class="d">se-… · child of the pair</div>
+  <div class="m">side A:<br>&nbsp;network n-aaa<br>side B:<br>&nbsp;network n-bbb<br>type: private</div>
+</div>
+<div class="box blue" style="left:1610px;top:120px;width:230px;height:280px">
+  <h3>Global URL</h3>
+  <div class="d">built from sw + se IDs</div>
+  <div class="m">glkc-&lt;sw&gt;-&lt;se&gt;<br>.global.glb<br>.confluent.cloud<br><br>answer leads to<br>the active cluster's<br>private hostname</div>
+</div>
+
+<div class="sub" style="left:1090px;top:460px;width:770px;height:300px">
+  <div class="cap">REGION A · CONFLUENT CLOUD NETWORK n-aaa</div>
+</div>
+<div class="box blue" style="left:1110px;top:500px;width:440px;height:240px">
+  <h3>Cluster A <span class="badge b-blue">ACTIVE</span></h3>
+  <div class="d">Dedicated or Enterprise, PrivateLink only</div>
+  <div class="m">lkc-a.&lt;dns-domain&gt;.&lt;region&gt;…<br>topics: read/write<br>dr-link: connection.mode=OUTBOUND<br>role bindings: created here</div>
+</div>
+<div class="box blue" style="left:1570px;top:500px;width:270px;height:240px">
+  <h3>Schema Registry A</h3>
+  <div style="margin-bottom:8px"><span class="badge b-blue">READWRITE</span></div>
+  <div class="m">exporter sr-to-dr<br>subjects ":*:"</div>
+</div>
+
+<div class="sub" style="left:1090px;top:890px;width:770px;height:300px">
+  <div class="cap">REGION B · CONFLUENT CLOUD NETWORK n-bbb</div>
+</div>
+<div class="box green" style="left:1110px;top:930px;width:440px;height:240px">
+  <h3>Cluster B <span class="badge b-green">MIRROR</span></h3>
+  <div class="d">Same type and networking as cluster A</div>
+  <div class="m">lkc-b.&lt;dns-domain&gt;.&lt;region&gt;…<br>mirror topics: read-only<br>dr-link: connection.mode=OUTBOUND<br>role bindings: created here too</div>
+</div>
+<div class="box green" style="left:1570px;top:930px;width:270px;height:240px">
+  <h3>Schema Registry B</h3>
+  <div style="margin-bottom:8px"><span class="badge b-green">IMPORT</span></div>
+  <div class="m">receives schemas<br>from sr-to-dr</div>
+</div>
+
+<svg width="1920" height="1240">
+  <defs>
+    <marker id="ab" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto-start-reverse"><path d="M0,0 L14,7 L0,14 z" fill="#0F8FC2"/></marker>
+    <marker id="ag" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto-start-reverse"><path d="M0,0 L14,7 L0,14 z" fill="#1E9E5A"/></marker>
+    <marker id="aa" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto-start-reverse"><path d="M0,0 L14,7 L0,14 z" fill="#D98E04"/></marker>
+    <marker id="ak" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto-start-reverse"><path d="M0,0 L14,7 L0,14 z" fill="#5B6478"/></marker>
+  </defs>
+  <!-- operator -> pair -->
+  <line x1="762" y1="175" x2="1106" y2="175" stroke="#D98E04" stroke-width="2" marker-end="url(#aa)"/>
+  <!-- global URL answer -> client A -->
+  <polyline points="1725,402 1725,440 900,440 900,360 766,360" fill="none" stroke="#5B6478" stroke-width="2" stroke-dasharray="8 6" marker-end="url(#ak)"/>
+  <!-- client A -> cluster A, PrivateLink -->
+  <line x1="762" y1="600" x2="1106" y2="600" stroke="#0F8FC2" stroke-width="3" marker-end="url(#ab)"/>
+  <!-- client B -> cluster B after failover -->
+  <line x1="762" y1="1040" x2="1106" y2="1040" stroke="#5B6478" stroke-width="2" stroke-dasharray="8 6" marker-end="url(#ak)"/>
+  <!-- routes between client regions -->
+  <line x1="410" y1="706" x2="410" y2="794" stroke="#D98E04" stroke-width="2" marker-start="url(#aa)" marker-end="url(#aa)"/>
+  <!-- cluster link -->
+  <line x1="1330" y1="764" x2="1330" y2="886" stroke="#1E9E5A" stroke-width="3" marker-start="url(#ag)" marker-end="url(#ag)"/>
+  <!-- schema linking -->
+  <line x1="1705" y1="764" x2="1705" y2="886" stroke="#1E9E5A" stroke-width="2" marker-end="url(#ag)"/>
+</svg>
+
+<div class="lbl" style="left:800px;top:140px;width:250px">failover call<small>Cloud API key</small></div>
+<div class="lbl" style="left:908px;top:380px;width:140px;background:#fff">global URL<small>public DNS answer</small></div>
+<div class="lbl" style="left:800px;top:555px;width:250px;color:#0F8FC2">PrivateLink A<small>active path</small></div>
+<div class="lbl" style="left:800px;top:995px;width:250px">PrivateLink B<small>used after failover</small></div>
+<div class="lbl onzone" style="left:230px;top:730px;width:360px;color:#D98E04">Customer routes between regions<small>both directions, section 6</small></div>
+<div class="lbl onzone" style="left:1180px;top:790px;width:300px;color:#1E9E5A">dr-link, bidirectional<small>all topics, offsets, ACLs<br>auth: dr-link-sa Global API key<br>each cluster's own bootstrap</small></div>
+<div class="lbl onzone" style="left:1600px;top:810px;width:210px;color:#1E9E5A">Schema Linking<small>exporter A to B</small></div>
+</body></html>

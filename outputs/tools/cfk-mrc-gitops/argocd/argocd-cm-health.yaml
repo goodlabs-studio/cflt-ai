@@ -1,0 +1,31 @@
+# ArgoCD can't judge CFK CR health out of the box, so RollingSync would advance as soon as the
+# CR is applied. These checks hold a region "Progressing" until CFK reports the cluster running.
+# Merge into the argocd-cm ConfigMap. Status field names were observed on CFK 3.4.1 in the
+# sandbox (Kafka phase RUNNING, KafkaTopic state CREATED/ERROR); the Lua itself is not tested.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cm
+  namespace: argocd
+data:
+  resource.customizations.health.platform.confluent.io_Kafka: |
+    hs = {status = "Progressing", message = "waiting for CFK"}
+    if obj.status ~= nil and obj.status.phase == "RUNNING" then
+      hs.status = "Healthy"; hs.message = "RUNNING"
+    end
+    return hs
+  resource.customizations.health.platform.confluent.io_KRaftController: |
+    hs = {status = "Progressing", message = "waiting for CFK"}
+    if obj.status ~= nil and obj.status.phase == "RUNNING" then
+      hs.status = "Healthy"; hs.message = "RUNNING"
+    end
+    return hs
+  resource.customizations.health.platform.confluent.io_KafkaTopic: |
+    hs = {status = "Progressing", message = "waiting for CFK"}
+    if obj.status ~= nil then
+      if obj.status.state == "CREATED" then hs.status = "Healthy" end
+      -- ERROR also appears when every replica of the topic is offline (tested)
+      if obj.status.state == "ERROR" then hs.status = "Degraded" end
+      hs.message = obj.status.state or ""
+    end
+    return hs

@@ -1,0 +1,29 @@
+# Cluster-scoped Kafka objects (topics, role bindings), applied to the OWNER region only.
+#
+# Failover of ownership = change the two lines marked OWNER to the surviving region, then sync.
+# CFK adopts the existing topics: no recreate, same topic ID, same data (tested). Before you do it:
+#   - the old owner is unreachable, or its operator is scaled to zero
+#   - when the old owner returns, remove its stale CRs with the runbook's sequence
+#     (operator at zero, clear finalizers, delete) BEFORE its operator comes back.
+#     Deleting them with the operator running deletes the topics cluster-wide (tested).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cfk-mrc-cluster-objects
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://git.example.com/platform/cfk-mrc-gitops.git
+    targetRevision: main
+    path: cluster-objects
+  destination:
+    name: k8s-east        # OWNER: ArgoCD cluster name of the owning region
+    namespace: east       # OWNER: that region's CFK namespace
+  syncPolicy:
+    automated:
+      # prune=false: removing a file from Git must NOT delete a production topic.
+      # Delete topics with a reviewed, explicit change instead.
+      prune: false
+      selfHeal: true
+    syncOptions: [ServerSideApply=true]

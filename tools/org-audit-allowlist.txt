@@ -45,6 +45,7 @@ Pure Storage
 Apache
 Apache Software Foundation
 Kafka
+KRaft
 Flink
 Redpanda
 WarpStream

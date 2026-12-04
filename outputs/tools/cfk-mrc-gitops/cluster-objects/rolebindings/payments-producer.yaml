@@ -1,0 +1,17 @@
+# RBAC role bindings are cluster-scoped objects too: one copy, owner region only.
+# Only meaningful on an RBAC-enabled cluster (MDS). One service account per application.
+apiVersion: platform.confluent.io/v1beta1
+kind: ConfluentRolebinding
+metadata:
+  name: payments-producer-write
+spec:
+  principal:
+    type: user
+    name: sa-payments-producer
+  role: DeveloperWrite
+  resourcePatterns:
+    - resourceType: Topic
+      name: payments.transaction.completed
+      patternType: LITERAL
+  kafkaRestClassRef:
+    name: default

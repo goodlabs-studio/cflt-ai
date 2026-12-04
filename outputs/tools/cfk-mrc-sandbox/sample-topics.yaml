@@ -1,0 +1,24 @@
+# Two topic shapes for site-loss tests. "namespace: OWNER" is replaced with the owner region
+# by `cfk-mrc-sandbox.sh topics <region>`. No spec.replicas: it can't be combined with placement.
+apiVersion: platform.confluent.io/v1beta1
+kind: KafkaTopic
+metadata: {name: orders.stretched, namespace: OWNER}
+spec:
+  partitionCount: 3
+  kafkaRestClassRef: {name: default}
+  configs:
+    min.insync.replicas: "3"
+    retention.ms: "604800000"
+    confluent.placement.constraints: '{"version":2,"replicas":[{"count":2,"constraints":{"rack":"east"}},{"count":2,"constraints":{"rack":"west"}}],"observers":[{"count":1,"constraints":{"rack":"central"}}],"observerPromotionPolicy":"under-min-isr"}'
+---
+# Anti-pattern on purpose: every replica in east. Survives an outage, loses all data on a rebuild.
+apiVersion: platform.confluent.io/v1beta1
+kind: KafkaTopic
+metadata: {name: orders.eastonly, namespace: OWNER}
+spec:
+  partitionCount: 3
+  kafkaRestClassRef: {name: default}
+  configs:
+    min.insync.replicas: "2"
+    retention.ms: "604800000"
+    confluent.placement.constraints: '{"version":1,"replicas":[{"count":2,"constraints":{"rack":"east"}}]}'

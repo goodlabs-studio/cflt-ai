@@ -20,5 +20,18 @@
   },
   "enabledPlugins": {
     "streaming-skills-plugin@confluent-agent-skills": true
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/tools/hooks/load_on_demand.py\" 2>/dev/null || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }

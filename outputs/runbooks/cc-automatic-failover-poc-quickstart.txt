@@ -1,0 +1,266 @@
+CONFLUENT CLOUD AUTOMATIC FAILOVER - POC QUICKSTART
+Public networking by default. For PrivateLink clusters, apply the
+PRIVATELINK CHANGES section below at each step it names.
+Confluent CLI, no Terraform. OrgAdmin login.
+Checked against the Confluent Automatic Failover tutorial and CLI reference,
+2026-11-16. PrivateLink changes checked 2026-11-23.
+Fill in every <...> from the output of the step before it.
+
+NOTES
+- Needs CLI 4.78.0+. Dedicated clusters, same CKU count, same org.
+- Step 3: create the primary side of the link first. Both sides must show the
+  same link ID, or step 4 fails with REMOTE_LINK_NOT_FOUND.
+- Keep the secondary cluster idle (no clients, no consumer groups) until step 4.
+- Azure support is not confirmed in the docs. If unsupported, expect step 4 to fail.
+- If --cku 1 is rejected, use 2 on both clusters.
+- Neither cluster may be the destination of another cluster link, including
+  a link from some third cluster. The pair goes to FAILED otherwise.
+- For production, no cluster in AWS us-west-2 (Limited Availability
+  production disqualifier). A POC there is not blocked by the docs.
+
+------------------------------------------------------------------
+PRIVATELINK CHANGES (skip for public clusters)
+------------------------------------------------------------------
+Both clusters on PrivateLink networks, no public endpoints. Endpoint pairs
+must be the same type on both sides: private with private.
+
+WHERE TO RUN
+- Run the whole quickstart from one host with internet access to
+  api.confluent.cloud and a PrivateLink path, with private DNS, to BOTH
+  clusters. Steps 3 and 6 talk to each cluster's private endpoint, and link
+  commands need access to the destination cluster.
+- The Console shows the link (Environments > Cluster links) only if your
+  browser reaches the clusters over PrivateLink. Pair and endpoint: CLI only.
+
+BEFORE STEP 1
+- Check both regions are on Confluent's supported list for private
+  Cluster Linking (Cluster Linking private networking page).
+- If both clusters already exist: skip the create commands in step 1, set
+  PRIMARY_LKC and SECONDARY_LKC, and go to the bootstrap lines.
+- Otherwise create a PrivateLink network in each environment and region
+  (Console > Network management, or Terraform), register the cloud accounts
+  that host clients, then:
+
+export PRIMARY_NETWORK=<n-id>
+export SECONDARY_NETWORK=<n-id>
+
+STEP 1
+- Add "--network $PRIMARY_NETWORK" and "--network $SECONDARY_NETWORK" to
+  the two cluster create commands.
+- Create the PrivateLink endpoints and private DNS zones in your cloud
+  account for both clusters, reachable from both regions.
+- PRIMARY_BOOTSTRAP and SECONDARY_BOOTSTRAP are the private bootstraps
+  from "confluent kafka cluster describe".
+- Check: from the admin host, both private bootstraps resolve to your
+  endpoint IPs. Step 3 fails otherwise.
+
+STEP 3
+- No change to the config file. --remote-bootstrap-server is the other
+  cluster's private bootstrap. Never use the global URL here.
+- Inferred, not shown in the tutorial: wait for both sides to show ACTIVE.
+  If either stays unavailable, stop and open a Support case.
+
+STEP 5 (use these two --endpoint lines instead of the public ones)
+  --endpoint name=primary-ep,type=private,network=crn://confluent.cloud/organization=$ORG/environment=$PRIMARY_ENV/network=$PRIMARY_NETWORK \
+  --endpoint name=secondary-ep,type=private,network=crn://confluent.cloud/organization=$ORG/environment=$SECONDARY_ENV/network=$SECONDARY_NETWORK \
+  (Enterprise clusters with access points: access-point=<crn> instead of
+  network=<crn>. Each side sets exactly one.)
+
+STEP 6 (test clients)
+- Run test clients on a host that reaches BOTH clusters' PrivateLink
+  endpoints and resolves both private zones.
+- That host resolves *.global.glb.confluent.cloud over public DNS. On-prem
+  resolvers need a conditional forwarder for global.glb.confluent.cloud.
+- Proxies pass TLS SNI unchanged. Security groups allow 443 and 9092.
+- Check after step 7: the global URL now resolves to the secondary's
+  PrivateLink IP from the test host.
+
+------------------------------------------------------------------
+0. LOGIN AND VARIABLES
+------------------------------------------------------------------
+confluent update
+confluent login
+
+export ORG=<org-id>
+export PRIMARY_ENV=<env-id>
+export SECONDARY_ENV=<env-id>
+export PAIR_ENV=$PRIMARY_ENV
+export CLOUD=<aws|azure|gcp>
+export PRIMARY_REGION=<e.g. eastus2>
+export SECONDARY_REGION=<e.g. centralus>
+
+------------------------------------------------------------------
+1. CLUSTERS
+------------------------------------------------------------------
+confluent kafka cluster create dr-primary --cloud $CLOUD --region $PRIMARY_REGION \
+  --type dedicated --cku 1 --availability single-zone --environment $PRIMARY_ENV
+confluent kafka cluster create dr-secondary --cloud $CLOUD --region $SECONDARY_REGION \
+  --type dedicated --cku 1 --availability single-zone --environment $SECONDARY_ENV
+
+export PRIMARY_LKC=<lkc-id>
+export SECONDARY_LKC=<lkc-id>
+# Bootstrap host:port from "confluent kafka cluster describe <lkc> --environment <env>"
+export PRIMARY_BOOTSTRAP=<host:9092>
+export SECONDARY_BOOTSTRAP=<host:9092>
+
+------------------------------------------------------------------
+2. SERVICE ACCOUNT AND GLOBAL API KEY FOR THE LINK
+------------------------------------------------------------------
+confluent iam service-account create dr-link-sa --description "DR link"
+export CL_SA=<sa-id>
+
+confluent iam rbac role-binding create --principal User:$CL_SA --role CloudClusterAdmin \
+  --environment $PRIMARY_ENV --cloud-cluster $PRIMARY_LKC
+confluent iam rbac role-binding create --principal User:$CL_SA --role CloudClusterAdmin \
+  --environment $SECONDARY_ENV --cloud-cluster $SECONDARY_LKC
+
+confluent api-key create --resource global --service-account $CL_SA
+export CL_API_KEY=<key>
+export CL_API_KEY_SECRET=<secret>
+
+------------------------------------------------------------------
+3. BIDIRECTIONAL CLUSTER LINK
+------------------------------------------------------------------
+cat > dr-link.config <<EOF
+link.mode=BIDIRECTIONAL
+auto.create.mirror.topics.enable=true
+auto.create.mirror.topics.filters={"topicFilters": [{"name": "*","patternType": "LITERAL","filterType": "INCLUDE"}]}
+consumer.offset.sync.enable=true
+consumer.offset.group.filters={"groupFilters": [{"name": "*","patternType": "LITERAL","filterType": "INCLUDE","topicTypes": ["LOCAL_MIRROR"]}]}
+consumer.offset.sync.ms=1000
+acl.sync.enable=true
+acl.filters={ "aclFilters": [ { "resourceFilter": { "resourceType": "any", "patternType": "any" }, "accessFilter": { "operation": "any", "permissionType": "any" } } ] }
+security.protocol=SASL_SSL
+sasl.mechanism=PLAIN
+sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="$CL_API_KEY" password="$CL_API_KEY_SECRET";
+local.security.protocol=SASL_SSL
+local.sasl.mechanism=PLAIN
+local.sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="$CL_API_KEY" password="$CL_API_KEY_SECRET";
+EOF
+
+# Primary side first
+confluent kafka link create dr-link --remote-cluster $SECONDARY_LKC \
+  --remote-bootstrap-server $SECONDARY_BOOTSTRAP --config dr-link.config \
+  --cluster $PRIMARY_LKC --environment $PRIMARY_ENV
+
+# Secondary side, only after the command above succeeds
+confluent kafka link create dr-link --remote-cluster $PRIMARY_LKC \
+  --remote-bootstrap-server $PRIMARY_BOOTSTRAP --config dr-link.config \
+  --cluster $SECONDARY_LKC --environment $SECONDARY_ENV
+
+rm dr-link.config
+
+# Check: same link ID on both sides
+confluent kafka link list --cluster $PRIMARY_LKC --environment $PRIMARY_ENV
+confluent kafka link list --cluster $SECONDARY_LKC --environment $SECONDARY_ENV
+
+------------------------------------------------------------------
+4. SWITCHOVER PAIR
+------------------------------------------------------------------
+confluent switchover pair create dr-pair \
+  --member name=primary,crn=crn://confluent.cloud/organization=$ORG/environment=$PRIMARY_ENV/cloud-cluster=$PRIMARY_LKC \
+  --member name=secondary,crn=crn://confluent.cloud/organization=$ORG/environment=$SECONDARY_ENV/cloud-cluster=$SECONDARY_LKC \
+  --active-member primary --environment $PAIR_ENV
+export SW=<sw-id>
+
+# Wait for READY_TO_FAILOVER
+confluent switchover pair describe $SW --environment $PAIR_ENV
+
+------------------------------------------------------------------
+5. ENDPOINT PAIR AND GLOBAL BOOTSTRAP URL
+------------------------------------------------------------------
+confluent switchover endpoint create dr-pair-endpoint \
+  --parent-resource-crn crn://confluent.cloud/organization=$ORG/environment=$PAIR_ENV/switchover-pair=$SW \
+  --endpoint name=primary-ep,type=public \
+  --endpoint name=secondary-ep,type=public \
+  --environment $PAIR_ENV
+export SE=<se-id>
+
+# Wait for READY
+confluent switchover endpoint describe $SE --environment $PAIR_ENV
+
+# Global bootstrap for clients (no command returns it; built from the IDs)
+echo "glkc-$SW-$SE.global.glb.confluent.cloud:9092"
+export GLOBAL_BOOTSTRAP=glkc-$SW-$SE.global.glb.confluent.cloud:9092
+
+
+==================================================================
+FAILOVER TEST
+==================================================================
+NOTES
+- Test clients must be Kafka 4.0+ and use a Global API key (or OAuth).
+  For the POC the dr-link-sa Global key works (CloudClusterAdmin on both).
+- Clients only ever use the global bootstrap URL.
+- Failover, restore and failback prompt for confirmation; --force skips it.
+- RESTORE permanently deletes data on the old primary that was never
+  mirrored. Fine for a POC, not something to run casually in production.
+
+------------------------------------------------------------------
+6. TEST TOPIC AND CLIENT CONFIG
+------------------------------------------------------------------
+confluent kafka topic create dr-test --partitions 3 \
+  --cluster $PRIMARY_LKC --environment $PRIMARY_ENV
+
+cat > client.properties <<EOF
+bootstrap.servers=$GLOBAL_BOOTSTRAP
+security.protocol=SASL_SSL
+sasl.mechanism=PLAIN
+sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="$CL_API_KEY" password="$CL_API_KEY_SECRET";
+metadata.recovery.strategy=rebootstrap
+metadata.recovery.rebootstrap.trigger.ms=30000
+EOF
+
+# Terminal 1: producer (type a few messages)
+kafka-console-producer.sh --bootstrap-server $GLOBAL_BOOTSTRAP \
+  --producer.config client.properties --topic dr-test
+
+# Terminal 2: consumer
+kafka-console-consumer.sh --bootstrap-server $GLOBAL_BOOTSTRAP \
+  --consumer.config client.properties --topic dr-test --group dr-test-group
+
+# Check the mirror topic exists on the secondary and lag is 0
+confluent kafka mirror describe dr-test --link dr-link \
+  --cluster $SECONDARY_LKC --environment $SECONDARY_ENV
+
+------------------------------------------------------------------
+7. PLANNED FAILOVER (primary healthy, no data loss)
+------------------------------------------------------------------
+confluent switchover pair failover $SW --active-member secondary \
+  --failover-type PLANNED --environment $PAIR_ENV
+
+confluent switchover pair describe $SW --environment $PAIR_ENV
+# Keep producing/consuming. Note how long until clients resume on the secondary.
+
+------------------------------------------------------------------
+8. FAILBACK (planned, back to primary)
+------------------------------------------------------------------
+confluent switchover pair failover $SW --active-member primary \
+  --failover-type PLANNED --environment $PAIR_ENV
+
+# Wait for READY_TO_FAILOVER before the next test
+confluent switchover pair describe $SW --environment $PAIR_ENV
+
+------------------------------------------------------------------
+9. UNPLANNED FAILOVER (simulates primary down)
+------------------------------------------------------------------
+confluent switchover pair failover $SW --active-member secondary \
+  --failover-type UNPLANNED --environment $PAIR_ENV
+
+confluent switchover pair describe $SW --environment $PAIR_ENV
+# Note time to resume. Consumers should see duplicates only, no gaps.
+
+------------------------------------------------------------------
+10. RESTORE, THEN FAILBACK
+------------------------------------------------------------------
+# Required after an unplanned failover, before failing back
+confluent switchover pair failover $SW --failover-type RESTORE --environment $PAIR_ENV
+
+confluent switchover pair describe $SW --environment $PAIR_ENV
+
+confluent switchover pair failover $SW --active-member primary \
+  --failover-type PLANNED --environment $PAIR_ENV
+
+# Done when the pair is back to READY_TO_FAILOVER with primary active
+confluent switchover pair describe $SW --environment $PAIR_ENV
+
+rm client.properties

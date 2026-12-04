@@ -1,0 +1,118 @@
+# USM sandbox: CP 8.1.6 (1 KRaft controller + 2 brokers + Connect) -> USM Agent -> (placeholder, unreachable) Cloud.
+# USM exporter props live in config/*.properties (env mapping cannot express "_usm"). Everything binds to 127.0.0.1 only. No real Cloud host is ever configured.
+name: usm-sandbox
+
+x-broker-env: &broker-env
+  CLUSTER_ID: ${CLUSTER_ID}
+  KAFKA_PROCESS_ROLES: broker
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@controller:9093
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,HOST:PLAINTEXT
+  KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+  # Sandbox sizing: RF 2 across 2 brokers, ISR 1 (prod canon is RF3/ISR2).
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 2
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 2
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+  KAFKA_DEFAULT_REPLICATION_FACTOR: 2
+  KAFKA_MIN_INSYNC_REPLICAS: 1
+  KAFKA_CONFLUENT_BALANCER_TOPIC_REPLICATION_FACTOR: 2
+  KAFKA_CONFLUENT_METADATA_TOPIC_REPLICATION_FACTOR: 2
+  KAFKA_CONFLUENT_LICENSE_TOPIC_REPLICATION_FACTOR: 2
+  KAFKA_CONFLUENT_TELEMETRY_TOPIC_REPLICATION_FACTOR: 2
+  KAFKA_CONFLUENT_CLUSTER_LINK_METADATA_TOPIC_REPLICATION_FACTOR: 2
+  KAFKA_CONFLUENT_BALANCER_ENABLE: "false"   # quiets a SBK listener-name error in this PLAINTEXT sandbox
+  KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+
+services:
+  controller:
+    image: confluentinc/cp-server:${CP_VERSION:-8.1.6}
+    hostname: controller
+    container_name: usm-controller
+    environment:
+      CLUSTER_ID: ${CLUSTER_ID}
+      KAFKA_NODE_ID: 1
+      KAFKA_CONFLUENT_BALANCER_ENABLE: "false"
+      KAFKA_PROCESS_ROLES: controller
+      KAFKA_LISTENERS: CONTROLLER://controller:9093
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@controller:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+    depends_on: [usm-agent]
+    # WHY custom command: run the image steps but append USM props between configure and launch.
+    command: ["bash","-c","/etc/confluent/docker/configure && cat /usm-config/usm-metrics.properties /usm-config/usm-controller-events.properties >> /etc/kafka/kafka.properties && /etc/confluent/docker/ensure && exec /etc/confluent/docker/launch"]
+    volumes: ["./config:/usm-config:ro"]
+
+  broker1:
+    image: confluentinc/cp-server:${CP_VERSION:-8.1.6}
+    hostname: broker1
+    container_name: usm-broker1
+    depends_on: [controller, usm-agent]
+    # WHY custom command: run the image steps but append USM props between configure and launch.
+    command: ["bash","-c","/etc/confluent/docker/configure && cat /usm-config/usm-metrics.properties /usm-config/usm-broker-extra.properties >> /etc/kafka/kafka.properties && /etc/confluent/docker/ensure && exec /etc/confluent/docker/launch"]
+    volumes: ["./config:/usm-config:ro"]
+    ports: ["127.0.0.1:29092:29092"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: 2
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,HOST://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://broker1:9092,HOST://localhost:29092
+
+  broker2:
+    image: confluentinc/cp-server:${CP_VERSION:-8.1.6}
+    hostname: broker2
+    container_name: usm-broker2
+    depends_on: [controller, usm-agent]
+    # WHY custom command: run the image steps but append USM props between configure and launch.
+    command: ["bash","-c","/etc/confluent/docker/configure && cat /usm-config/usm-metrics.properties /usm-config/usm-broker-extra.properties >> /etc/kafka/kafka.properties && /etc/confluent/docker/ensure && exec /etc/confluent/docker/launch"]
+    volumes: ["./config:/usm-config:ro"]
+    ports: ["127.0.0.1:29093:29093"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: 3
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,HOST://0.0.0.0:29093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://broker2:9092,HOST://localhost:29093
+
+  connect:
+    build: ./connect          # cp-server-connect + datagen from Confluent Hub
+    image: usm-sandbox-connect:${CP_VERSION:-8.1.6}
+    hostname: connect
+    container_name: usm-connect
+    depends_on: [broker1, broker2, usm-agent]
+    ports: ["127.0.0.1:18083:8083"]
+    command: ["bash","-c","/etc/confluent/docker/configure && cat /usm-config/usm-connect.properties >> /etc/kafka-connect/kafka-connect.properties && /etc/confluent/docker/ensure && exec /etc/confluent/docker/launch"]
+    volumes: ["./config:/usm-config:ro"]
+    environment:
+      CONNECT_BOOTSTRAP_SERVERS: broker1:9092,broker2:9092
+      CONNECT_REST_ADVERTISED_HOST_NAME: connect
+      CONNECT_REST_PORT: "8083"   # required: custom command skips mesos-setup which normally exports it
+      CONNECT_GROUP_ID: usm-connect
+      CONNECT_CONFIG_STORAGE_TOPIC: _connect-configs
+      CONNECT_OFFSET_STORAGE_TOPIC: _connect-offsets
+      CONNECT_STATUS_STORAGE_TOPIC: _connect-status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 2
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 2
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 2
+      CONNECT_KEY_CONVERTER: org.apache.kafka.connect.storage.StringConverter
+      CONNECT_VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      CONNECT_PLUGIN_PATH: /usr/share/java,/usr/share/confluent-hub-components
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx768m
+
+  usm-agent:
+    image: confluentinc/cp-usm-agent:${USM_AGENT_VERSION:-1.2.1}
+    hostname: usm-agent
+    container_name: usm-agent
+    # Entrypoint: /usr/bin/usm-agent-start -> usm-agent-configgen renders Envoy yaml from
+    # /etc/confluent/usm-agent/usm-agent.properties, then exec envoy. Admin 9901 deliberately NOT published.
+    ports:
+      - "127.0.0.1:9910:9910"   # monitoring (/stats/prometheus)
+      - "127.0.0.1:10000:10000" # dataplane (for curl probes)
+      - "127.0.0.1:9999:9999"   # controlplane
+    volumes:
+      - ./.rendered/usm-agent.properties:/etc/confluent/usm-agent/usm-agent.properties:ro
+      - ./.rendered/ccloud_credential.yaml:/etc/confluent/usm-agent/secrets/ccloud_credential.yaml:ro
+    environment:
+      # NOTE: USM_AGENT_CUSTOM_ARGS REPLACES all CLI args (script does `set -- envoy $CUSTOM_ARGS`);
+      # without -c the configgen step still runs. Use for Envoy flags such as the log level only.
+      USM_AGENT_CUSTOM_ARGS: ${USM_AGENT_CUSTOM_ARGS:--l info}

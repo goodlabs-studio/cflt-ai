@@ -1,0 +1,448 @@
+CONFLUENT CLOUD ONE-CLICK DR (AUTOMATIC FAILOVER) - STEP-BY-STEP GUIDE
+REST API only, Linux / macOS (bash, curl, jq)
+For two existing PrivateLink Dedicated clusters in the same organization.
+PowerShell version of this guide: cc-automatic-failover-rest-calls-powershell.txt
+Checked against the Confluent Automatic Failover tutorial and the switchover/v1
+API spec on 2026-11-18. Not yet run end to end.
+
+How to use this guide
+- Do the steps in order. Each step says what it does, what to run, and what
+  you should see before you move on.
+- Run one command at a time and read the output. Don't paste whole sections.
+- Values in <angle brackets> are yours to fill in.
+
+
+==================================================================
+BEFORE YOU START
+==================================================================
+
+A. Pick the machine you'll work from.
+   It needs both of these:
+   - Internet access to https://api.confluent.cloud
+   - A PrivateLink connection (with private DNS) to BOTH clusters.
+     Steps 7 and 8 talk to each cluster's private address.
+     Confluent says link commands need access to the destination
+     cluster, so a machine that reaches only one region can't create
+     the second side of the link.
+   It also needs curl and jq installed.
+
+B. Check these are true. If any is false, the pair will fail in step 9.
+   - Both clusters are Dedicated (or Enterprise) in the same organization.
+   - Both clusters are on PrivateLink, in two different regions that
+     Confluent lists as supported for private Cluster Linking.
+   - Fewer than 1,000 active consumer groups.
+   - No cluster links exist on either cluster yet. That includes links
+     from any other cluster into either of them: neither cluster may be
+     the destination of another link.
+   - Nothing is producing to or consuming from the secondary cluster.
+   For production use, also check that neither cluster is in AWS us-west-2.
+   Confluent excludes that region from production use while the feature
+   is in Limited Availability. The docs word it as a production restriction,
+   not a technical block.
+
+   The Console only shows the cluster link (Environments > Cluster links)
+   if your browser can reach the clusters over PrivateLink. The pair and
+   the global bootstrap have no Console page; check them with steps 10 and 11.
+
+C. In the Confluent Cloud Console (the only Console step):
+   1. Go to Accounts & access > Service accounts. Create "dr-admin-sa".
+   2. Give it the OrganizationAdmin role. (Or EnvironmentAdmin on both cluster
+      environments and on the environment that will hold the pair.)
+   3. Go to API keys. Create a key owned by dr-admin-sa with scope
+      "Cloud resource management". Copy the key and secret somewhere safe.
+
+D. Write down these IDs from the Console:
+   - Organization ID (Organization settings)
+   - Environment ID of the primary cluster, and of the secondary cluster
+   - Environment ID where the pair will live (usually the primary's)
+   - Cluster ID (lkc-...) of the primary and of the secondary
+
+
+==================================================================
+STEP 1. SET YOUR VARIABLES
+==================================================================
+
+What this does: stores your IDs and admin key for the rest of the session.
+
+Run (fill in your values):
+
+  export ORG=<org-id>
+  export PRIMARY_ENV=<env-id>
+  export SECONDARY_ENV=<env-id>
+  export PAIR_ENV=<env-id>
+  export PRIMARY_LKC=<lkc-id>
+  export SECONDARY_LKC=<lkc-id>
+  export CLOUD_API_KEY=<cloud-api-key>
+
+Then type the secret when prompted (it won't show on screen):
+
+  read -s CLOUD_API_SECRET; export CLOUD_API_SECRET
+
+Check the key works:
+
+  curl -sS -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" "https://api.confluent.cloud/org/v2/environments" | jq -r '.data[].id'
+
+You should see: a list of env-... IDs.
+If you see 401: the key or secret is wrong. If 403: the role is missing.
+
+
+==================================================================
+STEP 2. LOOK UP THE PRIMARY CLUSTER'S ADDRESSES
+==================================================================
+
+What this does: gets the primary's private bootstrap, private REST address
+and network ID.
+
+Run:
+
+  curl -sS -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" "https://api.confluent.cloud/cmk/v2/clusters/$PRIMARY_LKC?environment=$PRIMARY_ENV" | jq '{network: .spec.network.id, endpoints: .spec.endpoints}'
+
+You should see: a network ID (n-...) and an "endpoints" list. Find the entry
+whose connection_type is the PrivateLink one. Note its:
+  - kafka_bootstrap_endpoint  (looks like lkc-....private.confluent.cloud:9092)
+  - http_endpoint             (looks like https://lkc-....private.confluent.cloud:443)
+
+Save them (drop the https:// from the REST address):
+
+  export PRIMARY_BOOTSTRAP=<host:9092>
+  export PRIMARY_REST=<host:443>
+  export PRIMARY_NETWORK=<n-id>
+
+
+==================================================================
+STEP 3. LOOK UP THE SECONDARY CLUSTER'S ADDRESSES
+==================================================================
+
+What this does: same as step 2, for the secondary.
+
+Run:
+
+  curl -sS -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" "https://api.confluent.cloud/cmk/v2/clusters/$SECONDARY_LKC?environment=$SECONDARY_ENV" | jq '{network: .spec.network.id, endpoints: .spec.endpoints}'
+
+Save them:
+
+  export SECONDARY_BOOTSTRAP=<host:9092>
+  export SECONDARY_REST=<host:443>
+  export SECONDARY_NETWORK=<n-id>
+
+
+==================================================================
+STEP 4. CHECK YOU CAN REACH BOTH CLUSTERS PRIVATELY
+==================================================================
+
+What this does: proves this machine has a working PrivateLink path to each
+cluster before you build anything.
+
+Run:
+
+  curl -sS -o /dev/null -w '%{http_code}\n' "https://$PRIMARY_REST/kafka/v3/clusters/$PRIMARY_LKC"
+  curl -sS -o /dev/null -w '%{http_code}\n' "https://$SECONDARY_REST/kafka/v3/clusters/$SECONDARY_LKC"
+
+You should see: 401 for both. That is good: the network works and only the
+login is missing.
+If you see a timeout or "could not resolve host": this machine can't reach
+that cluster privately. Fix routing or DNS, or use another machine. Don't go on.
+
+
+==================================================================
+STEP 5. CREATE THE LINK'S SERVICE ACCOUNT AND PERMISSIONS
+==================================================================
+
+What this does: creates a service account the cluster link runs as, and lets
+it manage both clusters.
+
+5a. Create the service account:
+
+  curl -sS -X POST "https://api.confluent.cloud/iam/v2/service-accounts" -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" -H "Content-Type: application/json" -d '{"display_name": "dr-link-sa", "description": "Cluster link identity for DR pair"}' | jq '{id, display_name}'
+
+You should see: an id like sa-..... Save it:
+
+  export CL_SA=<sa-id>
+
+5b. Give it CloudClusterAdmin on the primary:
+
+  curl -sS -X POST "https://api.confluent.cloud/iam/v2/role-bindings" -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" -H "Content-Type: application/json" -d '{"principal": "User:'"$CL_SA"'", "role_name": "CloudClusterAdmin", "crn_pattern": "crn://confluent.cloud/organization='"$ORG"'/environment='"$PRIMARY_ENV"'/cloud-cluster='"$PRIMARY_LKC"'"}' | jq '{id, role_name}'
+
+5c. And on the secondary:
+
+  curl -sS -X POST "https://api.confluent.cloud/iam/v2/role-bindings" -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" -H "Content-Type: application/json" -d '{"principal": "User:'"$CL_SA"'", "role_name": "CloudClusterAdmin", "crn_pattern": "crn://confluent.cloud/organization='"$ORG"'/environment='"$SECONDARY_ENV"'/cloud-cluster='"$SECONDARY_LKC"'"}' | jq '{id, role_name}'
+
+You should see: an rb-... id for each. Wait about 30 seconds before step 6.
+New role bindings take a moment to apply.
+
+
+==================================================================
+STEP 6. CREATE THE LINK'S GLOBAL API KEY
+==================================================================
+
+What this does: creates one key the link uses on both clusters. It must be a
+Global key; a cluster-scoped key can't follow a failover.
+
+Run:
+
+  curl -sS -X POST "https://api.confluent.cloud/iam/v2/api-keys" -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" -H "Content-Type: application/json" -d '{"spec": {"display_name": "dr-link global key", "owner": {"id": "'"$CL_SA"'"}, "resource": {"id": "global"}}}' | jq '{key: .id, secret: .spec.secret}'
+
+You should see: a key and a secret. The secret is shown ONLY ONCE. Copy it
+into your password vault now.
+
+Save them:
+
+  export CL_API_KEY=<key>
+  read -s CL_API_KEY_SECRET; export CL_API_KEY_SECRET
+
+
+==================================================================
+STEP 7. CONFIRM NEITHER CLUSTER HAS A LINK ALREADY
+==================================================================
+
+What this does: Automatic Failover allows only the one DR link. Any other
+link makes the pair fail.
+
+Run:
+
+  curl -sS -u "$CL_API_KEY:$CL_API_KEY_SECRET" "https://$PRIMARY_REST/kafka/v3/clusters/$PRIMARY_LKC/links" | jq '.data'
+  curl -sS -u "$CL_API_KEY:$CL_API_KEY_SECRET" "https://$SECONDARY_REST/kafka/v3/clusters/$SECONDARY_LKC/links" | jq '.data'
+
+You should see: [] for both.
+If you see an authorization error: wait 30 seconds and retry (step 5 is still
+applying).
+If a link is listed: stop. Remove it first (check its mirror topics aren't
+live before deleting).
+
+
+==================================================================
+STEP 8. CREATE THE BIDIRECTIONAL CLUSTER LINK
+==================================================================
+
+What this does: creates "dr-link" on both clusters. It mirrors every topic,
+consumer offsets and ACLs.
+
+IMPORTANT: create the primary side first. Only create the secondary side after
+the primary side succeeds. Creating both at once can give them different IDs,
+and the pair will fail with REMOTE_LINK_NOT_FOUND.
+
+8a. Load the link settings (one paste; this only sets a variable):
+
+  LINK_CONFIGS='[
+   {"name":"link.mode","value":"BIDIRECTIONAL"},
+   {"name":"auto.create.mirror.topics.enable","value":"true"},
+   {"name":"auto.create.mirror.topics.filters","value":"{\"topicFilters\": [{\"name\": \"*\",\"patternType\": \"LITERAL\",\"filterType\": \"INCLUDE\"}]}"},
+   {"name":"topic.config.sync.ms","value":"1000"},
+   {"name":"consumer.offset.sync.enable","value":"true"},
+   {"name":"consumer.offset.group.filters","value":"{\"groupFilters\": [{\"name\": \"*\",\"patternType\": \"LITERAL\",\"filterType\": \"INCLUDE\",\"topicTypes\": [\"LOCAL_MIRROR\"]}]}"},
+   {"name":"consumer.offset.sync.ms","value":"1000"},
+   {"name":"acl.sync.enable","value":"true"},
+   {"name":"acl.filters","value":"{\"aclFilters\": [{\"resourceFilter\": {\"resourceType\": \"any\", \"patternType\": \"any\"}, \"accessFilter\": {\"operation\": \"any\", \"permissionType\": \"any\"}}]}"},
+   {"name":"acl.sync.ms","value":"1000"},
+   {"name":"security.protocol","value":"SASL_SSL"},
+   {"name":"sasl.mechanism","value":"PLAIN"},
+   {"name":"sasl.jaas.config","value":"org.apache.kafka.common.security.plain.PlainLoginModule required username=\"'"$CL_API_KEY"'\" password=\"'"$CL_API_KEY_SECRET"'\";"},
+   {"name":"local.security.protocol","value":"SASL_SSL"},
+   {"name":"local.sasl.mechanism","value":"PLAIN"},
+   {"name":"local.sasl.jaas.config","value":"org.apache.kafka.common.security.plain.PlainLoginModule required username=\"'"$CL_API_KEY"'\" password=\"'"$CL_API_KEY_SECRET"'\";"}
+  ]'
+
+Check it loaded correctly (should print 16):
+
+  echo "$LINK_CONFIGS" | jq length
+
+8b. Create the link on the PRIMARY:
+
+  curl -sS -X POST "https://$PRIMARY_REST/kafka/v3/clusters/$PRIMARY_LKC/links?link_name=dr-link" -u "$CL_API_KEY:$CL_API_KEY_SECRET" -H "Content-Type: application/json" -d "$(jq -n --arg r "$SECONDARY_LKC" --arg b "$SECONDARY_BOOTSTRAP" --argjson c "$LINK_CONFIGS" '{remote_cluster_id: $r, configs: ($c + [{name: "bootstrap.servers", value: $b}])}')"
+
+You should see: no output, or an empty response. That means success.
+If you see an error message: stop and fix it before 8c.
+
+8c. Now create the link on the SECONDARY:
+
+  curl -sS -X POST "https://$SECONDARY_REST/kafka/v3/clusters/$SECONDARY_LKC/links?link_name=dr-link" -u "$CL_API_KEY:$CL_API_KEY_SECRET" -H "Content-Type: application/json" -d "$(jq -n --arg r "$PRIMARY_LKC" --arg b "$PRIMARY_BOOTSTRAP" --argjson c "$LINK_CONFIGS" '{remote_cluster_id: $r, configs: ($c + [{name: "bootstrap.servers", value: $b}])}')"
+
+8d. Check both sides:
+
+  curl -sS -u "$CL_API_KEY:$CL_API_KEY_SECRET" "https://$PRIMARY_REST/kafka/v3/clusters/$PRIMARY_LKC/links/dr-link" | jq '{link_id, link_state, link_error}'
+  curl -sS -u "$CL_API_KEY:$CL_API_KEY_SECRET" "https://$SECONDARY_REST/kafka/v3/clusters/$SECONDARY_LKC/links/dr-link" | jq '{link_id, link_state, link_error}'
+
+You should see: link_state ACTIVE on both, and the SAME link_id on both.
+It can take a few minutes to become ACTIVE. Re-run until it does.
+If the link_ids differ: delete the link on both clusters (step 15) and redo
+8b, then 8c.
+If it never becomes ACTIVE: note link_error. The link uses each cluster's
+PrivateLink bootstrap to reach the other; if that doesn't work, open a
+Confluent Support case.
+
+
+==================================================================
+STEP 9. CREATE THE SWITCHOVER PAIR
+==================================================================
+
+What this does: puts the two clusters and the link under one "pair" that
+knows which side is active and can fail over in one call.
+
+Before you run it: make sure nothing is connected to the secondary cluster.
+
+Run:
+
+  curl -sS -X POST "https://api.confluent.cloud/switchover/v1/switchover-pairs" -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" -H "Content-Type: application/json" -d '{"spec": {"display_name": "dr-pair", "environment_crn": "crn://confluent.cloud/organization='"$ORG"'/environment='"$PAIR_ENV"'", "members": [{"name": "primary", "member_crn": "crn://confluent.cloud/organization='"$ORG"'/environment='"$PRIMARY_ENV"'/cloud-cluster='"$PRIMARY_LKC"'"}, {"name": "secondary", "member_crn": "crn://confluent.cloud/organization='"$ORG"'/environment='"$SECONDARY_ENV"'/cloud-cluster='"$SECONDARY_LKC"'"}], "active_member": "primary"}}' | jq '{id, phase: .status.phase}'
+
+You should see: an id like sw-..... Save it:
+
+  export SW=<sw-id>
+
+
+==================================================================
+STEP 10. WAIT FOR THE PAIR TO BE READY
+==================================================================
+
+What this does: checks the pair's status.
+
+Run this every 30 seconds:
+
+  curl -sS -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" "https://api.confluent.cloud/switchover/v1/switchover-pairs/$SW?environment=$PAIR_ENV" | jq '{phase: .status.phase, active: .spec.active_member, conditions: .status.conditions}'
+
+You should see: phase goes PROVISIONING, then READY_TO_FAILOVER.
+READY_TO_FAILOVER means one-click DR is set up.
+If phase is FAILED: read "conditions" for the reason. A failed pair can't be
+fixed in place. Delete it (step 15), fix the cause, and redo step 9.
+
+
+==================================================================
+STEP 11. (OPTIONAL) CREATE THE GLOBAL BOOTSTRAP
+==================================================================
+
+Skip this step if clients will switch to DR by changing their
+bootstrap.servers themselves. The pair works without it. That's our
+reading of the API, not a documented mode; the step 13 test confirms it.
+
+Do this step if you want clients to follow failover automatically. It needs:
+- Kafka clients version 4.0 or later.
+- Client networks can reach BOTH clusters' PrivateLink endpoints.
+- Both clusters' private DNS zones resolve from every client network.
+- Client DNS can resolve *.global.glb.confluent.cloud over public DNS.
+  On-premises resolvers need a conditional forwarder for that zone.
+- Proxies and firewalls pass TLS SNI unchanged. Rewriting SNI breaks failover.
+- Security groups or NSGs on both clusters' endpoints allow 443 and 9092
+  from every client network.
+
+11a. Get the full network IDs (CRNs) for both clusters:
+
+  export PRIMARY_NETWORK_CRN=$(curl -sS -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" "https://api.confluent.cloud/networking/v1/networks/$PRIMARY_NETWORK?environment=$PRIMARY_ENV" | jq -r '.metadata.resource_name')
+  export SECONDARY_NETWORK_CRN=$(curl -sS -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" "https://api.confluent.cloud/networking/v1/networks/$SECONDARY_NETWORK?environment=$SECONDARY_ENV" | jq -r '.metadata.resource_name')
+  echo "$PRIMARY_NETWORK_CRN"; echo "$SECONDARY_NETWORK_CRN"
+
+You should see: two lines starting crn://confluent.cloud/...
+
+11b. Create the endpoint pair:
+
+  curl -sS -X POST "https://api.confluent.cloud/switchover/v1/switchover-endpoints" -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" -H "Content-Type: application/json" -d '{"spec": {"display_name": "dr-pair-endpoint", "parent_resource_crn": "crn://confluent.cloud/organization='"$ORG"'/environment='"$PAIR_ENV"'/switchover-pair='"$SW"'", "endpoints": [{"name": "primary-ep", "endpoint_filter": {"type": "private", "network_crn": "'"$PRIMARY_NETWORK_CRN"'"}}, {"name": "secondary-ep", "endpoint_filter": {"type": "private", "network_crn": "'"$SECONDARY_NETWORK_CRN"'"}}]}}' | jq '{id}'
+
+(Enterprise clusters using access points: replace network_crn with
+access_point_crn and use the access point CRNs.)
+
+You should see: an id like se-..... Save it:
+
+  export SE=<se-id>
+
+11c. Check it until it shows READY:
+
+  curl -sS -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" "https://api.confluent.cloud/switchover/v1/switchover-endpoints/$SE?environment=$PAIR_ENV" | jq .
+
+11d. Build the global bootstrap. No API returns it; it's made from the two IDs:
+
+  echo "glkc-$SW-$SE.global.glb.confluent.cloud:9092"
+
+This is the only bootstrap clients should use. Never put it in the cluster
+link settings.
+
+
+==================================================================
+STEP 12. GIVE CLIENTS ACCESS ON BOTH CLUSTERS
+==================================================================
+
+- RBAC role bindings do NOT copy across the link. Create every client role
+  binding on both clusters (same call as step 5b, with the client's
+  service account and role).
+- ACLs DO copy across the link.
+- Clients must use a Global API key or OAuth.
+
+Client settings when using the global bootstrap (step 11):
+
+  bootstrap.servers=glkc-<sw-id>-<se-id>.global.glb.confluent.cloud:9092
+  metadata.recovery.strategy=rebootstrap
+  metadata.recovery.rebootstrap.trigger.ms=30000
+
+Without step 11: clients use the primary's bootstrap, and switch to the
+secondary's bootstrap (from step 3) on failover.
+
+
+==================================================================
+STEP 13. TEST: PLANNED FAILOVER AND FAILBACK
+==================================================================
+
+13a. Make a test topic on the primary:
+
+  curl -sS -X POST "https://$PRIMARY_REST/kafka/v3/clusters/$PRIMARY_LKC/topics" -u "$CL_API_KEY:$CL_API_KEY_SECRET" -H "Content-Type: application/json" -d '{"topic_name": "dr-test", "partitions_count": 3}' | jq '{topic_name}'
+
+13b. Check it mirrored to the secondary (may take a minute):
+
+  curl -sS -u "$CL_API_KEY:$CL_API_KEY_SECRET" "https://$SECONDARY_REST/kafka/v3/clusters/$SECONDARY_LKC/links/dr-link/mirrors/dr-test" | jq '{mirror_status, mirror_lags}'
+
+You should see: mirror_status ACTIVE.
+
+13c. Start a Kafka producer and consumer on dr-test (Kafka 4.0+ client, using
+the global bootstrap or the primary bootstrap). Leave them running.
+
+13d. Fail over to the secondary (planned, no data loss):
+
+  curl -sS -X POST "https://api.confluent.cloud/switchover/v1/switchover-pairs/${SW}:failover" -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" -H "Content-Type: application/json" -d '{"spec": {"environment_crn": "crn://confluent.cloud/organization='"$ORG"'/environment='"$PAIR_ENV"'", "active_member": "secondary", "failover_type": "PLANNED"}}'
+
+Then run the step 10 check until phase is READY_TO_FAILOVER and active is
+"secondary". Note how long clients take to resume.
+
+13e. Fail back to the primary:
+
+  curl -sS -X POST "https://api.confluent.cloud/switchover/v1/switchover-pairs/${SW}:failover" -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" -H "Content-Type: application/json" -d '{"spec": {"environment_crn": "crn://confluent.cloud/organization='"$ORG"'/environment='"$PAIR_ENV"'", "active_member": "primary", "failover_type": "PLANNED"}}'
+
+Then run the step 10 check until phase is READY_TO_FAILOVER and active is
+"primary".
+
+Pass: both failovers complete, consumers see no gaps (duplicates are OK).
+
+
+==================================================================
+STEP 14. IN A REAL OUTAGE (PRIMARY DOWN)
+==================================================================
+
+14a. Unplanned failover. Promotes the secondary at once. Data not yet mirrored
+is not on the secondary.
+
+  curl -sS -X POST "https://api.confluent.cloud/switchover/v1/switchover-pairs/${SW}:failover" -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" -H "Content-Type: application/json" -d '{"spec": {"environment_crn": "crn://confluent.cloud/organization='"$ORG"'/environment='"$PAIR_ENV"'", "active_member": "secondary", "failover_type": "UNPLANNED"}}'
+
+Run the step 10 check until phase is READY_TO_RESTORE.
+
+14b. When the primary is back: recover any data that exists only on it FIRST
+(needs Confluent Support to allow-list consumers on the passive cluster).
+
+14c. Restore. WARNING: permanently deletes unmirrored data on the old primary.
+
+  curl -sS -X POST "https://api.confluent.cloud/switchover/v1/switchover-pairs/${SW}:failover" -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" -H "Content-Type: application/json" -d '{"spec": {"environment_crn": "crn://confluent.cloud/organization='"$ORG"'/environment='"$PAIR_ENV"'", "failover_type": "RESTORE"}}'
+
+Run the step 10 check until phase is READY_TO_FAILOVER.
+
+14d. Fail back with the step 13e call.
+
+
+==================================================================
+STEP 15. REMOVE EVERYTHING (if needed)
+==================================================================
+
+Clusters and data stay. Delete in this order:
+
+  curl -sS -X DELETE -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" "https://api.confluent.cloud/switchover/v1/switchover-endpoints/$SE?environment=$PAIR_ENV"
+  curl -sS -X DELETE -u "$CLOUD_API_KEY:$CLOUD_API_SECRET" "https://api.confluent.cloud/switchover/v1/switchover-pairs/$SW?environment=$PAIR_ENV"
+  curl -sS -X DELETE -u "$CL_API_KEY:$CL_API_KEY_SECRET" "https://$SECONDARY_REST/kafka/v3/clusters/$SECONDARY_LKC/links/dr-link"
+  curl -sS -X DELETE -u "$CL_API_KEY:$CL_API_KEY_SECRET" "https://$PRIMARY_REST/kafka/v3/clusters/$PRIMARY_LKC/links/dr-link"
+
+(Skip the first line if you didn't do step 11. If the pair delete says the
+endpoint must go first, wait a moment and retry.)
+
+Then delete the Global and Cloud API keys in the Console when you're done.

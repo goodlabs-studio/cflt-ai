@@ -52,6 +52,9 @@ STYLES = [
     # Run-in label: a paragraph that is only bold text ("**Rollback**").
     pstyle("Label", "Label", '<w:keepNext/><w:spacing w:before="120" w:after="60"/>', f'<w:b/><w:color w:val="{INK}"/>',
            based="BodyText", custom=True),
+    # Eyebrow: a paragraph that is only bold all-caps text ("**STATE 1 · STEADY STATE**"), above a claim heading.
+    pstyle("Eyebrow", "Eyebrow", '<w:keepNext/><w:spacing w:before="240" w:after="20"/>',
+           f'<w:b/><w:color w:val="{BLUE}"/><w:spacing w:val="20"/>{sz(17)}', based="BodyText", custom=True),
     # Callout: blockquote in Markdown.
     pstyle("BlockText", "Block Text",
            f'<w:pBdr><w:left w:val="single" w:sz="36" w:space="8" w:color="{BLUE}"/></w:pBdr>'

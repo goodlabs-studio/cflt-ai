@@ -12,7 +12,7 @@ These rules apply to every document, deck or Markdown file produced in this repo
 | Both, or "doc and deck" | A matched pair (`DESIGN.md` §11.4) |
 | "Markdown", ".md", "md version" | Same as the first pass: a single `.md` file only. No .docx, no artifact, no HTML. Follow §4 below |
 
-Build a .docx by converting the reviewed `.md` with `tools/md2docx/md2docx.py` (pandoc). Don't hand-build one with the `anthropic-skills:docx` skill. Build a .pptx with the `anthropic-skills:pptx` skill. A spec in `DESIGN.md` §11 overrides any default in that skill. Write into the engagement's own folder (e.g. `~/GoodLabs/<Client>/`) or `outputs/`. Client material never goes into `wiki/`, and no client name goes into a committed file.
+Build a .docx by converting the reviewed `.md` with `tools/md2docx/md2docx.py` (pandoc). Don't hand-build one with the `anthropic-skills:docx` skill. Build a .pptx with the `anthropic-skills:pptx` skill. A spec in `DESIGN.md` §11 overrides any default in that skill. Write the `.md` into this repo (`outputs/runbooks/` or `outputs/referencedocs/`) and symlink it into the engagement folder with `bin/client-link`. Build the `.docx` from the client folder's symlink, so the Word file is a real file in the client folder (CLAUDE.md "Documentation Output" item 5). Because the repo copy serves every client, write it generically: "the customer", "the platform team", never a client's name, hostnames or environment names. Client material never goes into `wiki/`, and no client name goes into a committed file.
 
 ## 1. Voice: the senior architect, in every format
 
@@ -30,17 +30,23 @@ What a senior architect does that a model doesn't:
 - **Separates what's verified from what's inferred**, and says who confirms the inferred part and when.
 - **Writes for the operator**, not the reader of a brochure: config keys, modes, owners, exit criteria.
 - **Stops when the point is made.**
+- **Commits by tier.** The recommendation says which workloads take the design, which take the alternative, and the exit criteria that would move them ("tier-1 goes live on manual DR and moves once the feature is GA with a written RTO"). "Adopt once conditions hold" isn't a recommendation.
+- **Speaks in their own words.** Paraphrase vendor documentation and cite it by number. Quote directly only where the exact wording carries risk: a limit, a data-loss warning, an unsupported case. Never open a document, or a section, with the vendor's product description or marketing line. A paper with dozens of quotes reads as a legal brief that defers to the vendor.
+- **Labels the source of every claim.** Documented (cited), observed ("In a pilot, the pair went to `FAILED`…") or inferred (a recommendation callout with its test). Never let a pilot observation read as documented behavior.
+- **States support status, not plausibility.** For any vendor feature or configuration, say whether it's **Supported** (documented), **Not supported** (excluded, or outside a documented list such as the allowed authentication methods) or **Not documented**, and give the date the docs were checked. Treat not documented as not supported above development. Never call an undocumented configuration "works on paper", "expected to work" or "should work": say it isn't supported, why teams might expect it to work, what to do instead, and to keep it out of QA, pre-production and production. Open questions ask the vendor "Is X supported?", not "Does X work?".
+- **Ships operator-complete config.** A config block copied on its own must work: bootstrap, full authentication (mechanism and JAAS, not just `security.protocol`), durability and recovery settings. Split by role (shared, producer, consumer), with a comment on every line that isn't obvious.
+- **Headings are claims where the section makes one.** "Restore deletes the lag, so copy it off first", not "Restore". Apparatus sections (Open questions, Next steps) keep plain labels.
 
 - **Short, declarative sentences.** Usually 10 to 20 words. One idea per sentence. "Schemas only have to flow one way."
 - **Plain words.** "Use" not "leverage". "Set up" not "provision" (unless it's the product's term). "Can't" not "is unable to".
 - **Contractions are fine.** "doesn't", "can't", "it's". That's how the reference documents read.
-- **"We" for the issuing brand and the joint team.** The issuing brand is GoodLabs Studio by default, or IBM Confluent when the user asks for that (`DESIGN.md` §11). Name no other firm or partner as an author. Name the client's teams by role ("the platform team", "app teams", "whoever owns incidents at <client>").
+- **"We" for the issuing brand and the joint team.** The issuing brand is GoodLabs Studio by default, or Confluent when the user explicitly asks for it (`DESIGN.md` §11). A Confluent-issued document's byline names Confluent Professional Services. Name no other firm or partner as an author. Name the client's teams by role ("the platform team", "app teams", "whoever owns incidents at <client>").
 - **State the decision, then the reason.** "Only CI registers schemas. Producers run with auto-register off." Don't build up to a conclusion.
 - **Explain mechanisms in one pass.** "A serialized message carries only the schema ID, not the schema itself." Then say why that matters. Stop there.
-- **Be exact about what is known, and frame the gap as a recommendation.** Anything inferred or untested goes in a callout addressed to the team that closes it: "Recommendation for the platform team:", "Recommendation for app teams:" (or both). The callout states what we recommend, then "To test:" with the concrete check that proves it (command, environment, pass condition) and when it must pass. Don't write "To confirm:" or "To prove in the sandbox:" callouts. Never present an inference as a fact, and never stack hedges ("may potentially").
+- **Be exact about what is known, and frame the gap as a recommendation.** Anything inferred or untested goes in a callout addressed to the team that closes it: "Recommendation for the platform team:", "Recommendation for app teams:" (or both). The callout states what we recommend, then "To test:" with the concrete check that proves it (command, environment, pass condition) and when it must pass. Don't write "To confirm:" or "To prove in the sandbox:" callouts. Never present an inference as a fact, and never stack hedges ("may potentially"). For a support gap (a configuration the vendor doesn't document), the callout states the status, tells teams to keep it out of upper environments, and ends with "Revisit when" and the event that would change it, instead of "To test:".
 - **Numbers and names, not adjectives.** "In normal running that takes seconds." "About a week once access is in place." Name the config key, the mode, the phase.
 - **Rollback and impact are always stated** for any change to production.
-- **Pick one spelling convention per document and keep it** (the reference uses "Behaviour"; match the client's convention if they have one).
+- **Pick one spelling convention per document and keep it.** US spelling by default ("behavior", "defense", "organization"). Match the client's convention if they have one. Quoted vendor text keeps its own spelling.
 
 ## 2. De-Claudify: banned patterns
 
@@ -72,7 +78,13 @@ Check every draft against this list before delivering. Each item is a giveaway o
 - No preamble before the first heading, and no meta-commentary about the document itself beyond the map table.
 - No marketing comparison ("Confluent's industry-leading…"). Compare on concrete criteria in a table.
 
-**Self-check before delivering:** read the first sentence of every paragraph. Each one should state a fact, a decision or an action. If one opens with framing ("When it comes to…", "In today's…", "One of the most…"), rewrite it.
+**Self-check before delivering:** read the first sentence of every paragraph. Each one should state a fact, a decision or an action. If one opens with framing ("When it comes to…", "In today's…", "One of the most…"), rewrite it. Then check:
+- The title is a claim, the design rules sit in §1, and §1 names who takes the alternative.
+- Direct vendor quotes are counted. More than about ten in a long document means paraphrase most of them.
+- Every phase that touches production states its impact and its rollback.
+- Every vendor configuration that isn't documented is labeled Not supported or Not documented, with the check date, and its callout ends "Revisit when" rather than "To test:". Every other untested statement sits in a callout with "To test:", and every pilot observation says "In a pilot".
+- Every config block is complete enough to copy on its own.
+- Steps that run in order are numbered, not bulleted.
 
 ## 3. Before and after
 
@@ -93,7 +105,8 @@ Check every draft against this list before delivering. Each item is a giveaway o
 When Markdown is asked for, produce one `.md` file in the senior architect's voice (§1, `.md` row). All of §1–§3 applies, plus:
 
 - **No branding.** No logo, no cover page, no header or footer text, no "Confidential", no HTML, no front matter (unless the destination needs it, e.g. a `wiki/` article that follows `wiki:references:article-format`).
-- **Start with a title (`#`)** and then a short metadata line in plain text: `Author · Version · Date · Status`. No badges.
+- **Start with an eyebrow, a title (`#`) and a metadata line.** The eyebrow is a bold all-caps line on its own (`**CONFLUENT CLOUD AUTOMATIC FAILOVER · PRIVATELINK**`), then the claim title, then `Author, Brand · Version · Date · Status` in plain text, then the two-or-three-sentence design statement. No badges. md2docx turns the eyebrow into the Eyebrow style.
+- **State sections** put an eyebrow line (`**STATE 2 · PLANNED FAILOVER**`) directly above the `###` claim heading.
 - **Same section skeleton as the Word document** (`DESIGN.md` §11.1), numbered: `## 1. Purpose and summary`, `### 2.1 What is deployed`.
 - **Tables** are GitHub pipe tables with the same column shapes as the Word tables. No emoji, no HTML in cells.
 - **Figures:** if PNGs exist, reference them with a relative path and an italic caption line below (`*Figure 2. CI writes to Region A; every app reads locally.*`). If they don't, use a Mermaid block only when it's clearer than a sentence. Otherwise write the flow as a numbered list. No ASCII-art boxes.

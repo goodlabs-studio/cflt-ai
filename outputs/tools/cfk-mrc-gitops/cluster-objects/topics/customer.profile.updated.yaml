@@ -1,0 +1,15 @@
+# Compacted entity stream, also stretched. Don't create single-region topics on an MRC unless
+# the data can be replayed from a source system: if that region is lost and rebuilt, the topic
+# comes back online and EMPTY with no error, and consumer groups skip data (tested).
+apiVersion: platform.confluent.io/v1beta1
+kind: KafkaTopic
+metadata:
+  name: customer.profile.updated
+spec:
+  partitionCount: 6
+  kafkaRestClassRef:
+    name: default
+  configs:
+    min.insync.replicas: "3"
+    cleanup.policy: "compact"
+    confluent.placement.constraints: '{"version":2,"replicas":[{"count":2,"constraints":{"rack":"east"}},{"count":2,"constraints":{"rack":"west"}}],"observers":[{"count":1,"constraints":{"rack":"central"}}],"observerPromotionPolicy":"under-min-isr"}'

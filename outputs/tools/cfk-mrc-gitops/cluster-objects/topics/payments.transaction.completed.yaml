@@ -1,0 +1,20 @@
+# Stretched topic. Rules for every KafkaTopic in this folder:
+#  - No metadata.namespace: ArgoCD places it in the OWNER region's namespace (argocd/cluster-objects-app.yaml).
+#  - No spec.replicas when placement is set: Admin REST rejects both together (40002, tested).
+#    CFK derives RF from the placement and shows it in status.
+#  - Every config you care about is listed. A failover re-apply then changes nothing, and a
+#    CLI change to a listed key is reverted on the next sync (tested).
+#  - Placement JSON matches the cluster default; repeat it so the topic doesn't depend on broker config.
+apiVersion: platform.confluent.io/v1beta1
+kind: KafkaTopic
+metadata:
+  name: payments.transaction.completed
+spec:
+  partitionCount: 12
+  kafkaRestClassRef:
+    name: default            # the local region's KafkaRestClass, wherever ownership lands
+  configs:
+    min.insync.replicas: "3"  # with 2+2 sync replicas, every ack needs both full regions (RPO 0)
+    retention.ms: "604800000"
+    cleanup.policy: "delete"
+    confluent.placement.constraints: '{"version":2,"replicas":[{"count":2,"constraints":{"rack":"east"}},{"count":2,"constraints":{"rack":"west"}}],"observers":[{"count":1,"constraints":{"rack":"central"}}],"observerPromotionPolicy":"under-min-isr"}'

@@ -1,0 +1,29 @@
+# PostSync gate: fails the region's sync if any partition is under-replicated or under min ISR.
+# A failed hook leaves the ArgoCD Application unhealthy, which stops the RollingSync before the
+# next region. CFK already refuses to roll while URPs exist (tested); this gate catches the
+# window after a region's roll finishes but before replicas have caught up.
+# Not tested in the sandbox. Add --command-config for an authenticated cluster.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: urp-gate
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 30                 # retries with backoff while the cluster settles
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: gate
+          image: confluentinc/cp-server:8.4.1
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              B=kafka:9071
+              urp=$(kafka-topics --bootstrap-server $B --describe --under-replicated-partitions | grep -c Partition: || true)
+              umi=$(kafka-topics --bootstrap-server $B --describe --under-min-isr-partitions | grep -c Partition: || true)
+              echo "under-replicated=$urp under-min-isr=$umi"
+              [ "$urp" -eq 0 ] && [ "$umi" -eq 0 ]

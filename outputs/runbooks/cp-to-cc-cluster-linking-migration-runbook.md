@@ -51,13 +51,13 @@ Every CP cluster needs network reachability, private DNS and an inventory before
 | Requirement | Applies to | Why it matters |
 |---|---|---|
 | **CP 7.1.0 or later, Confluent Server brokers, Enterprise license** | Linked | Source-initiated links need all three. Older clusters would need a link that Cloud opens into the data center, which we don't accept. |
-| **`confluent.cluster.link.enable=true` on every broker** | Linked | The broker won't run the link without it. If it isn't set, plan a rolling restart of the CP cluster as a separate change. |
-| **`password.encoder.secret` set on brokers (ZooKeeper clusters only)** | Linked | It encrypts the Cloud credentials that CP stores in the link. KRaft clusters on CP 8.0 or later don't need it. |
-| **Schema Linking enabled on CP Schema Registry** | Linked | The exporter extension isn't on by default. Turning it on is a rolling restart of CP Schema Registry (section 4.2). |
+| **Cluster Linking not disabled on the brokers** | Linked | `confluent.cluster.link.enable` defaults to `true` from CP 7.0.0. Check that no broker sets it to `false`; if one does, changing it is a rolling restart of the CP cluster and goes in as a separate change. |
+| **`password.encoder.secret` set on brokers (ZooKeeper clusters, and clusters migrating from ZooKeeper to KRaft)** | Linked | It encrypts the Cloud credentials that CP stores in the link. Only KRaft clusters on CP 8.0 or later can leave it out. |
+| **Schema Linking settings on CP Schema Registry** | Linked | The exporter settings go into `schema-registry.properties` on every node. Applying them is a rolling restart of CP Schema Registry (section 4.2). |
 | **Every CP broker reaches every Prod broker on TCP 9092** | Linked | The path is ExpressRoute to Azure Private Link. Firewalls must allow long-lived TCP connections, or the link drops and reconnects. |
 | **Every app host reaches Prod over the private network** | Both | After the switch, apps connect to Prod from where they run today. |
 | **Private DNS for Prod resolves from the CP brokers and the app hosts** | Both | Clients and the link connect by private hostname, not by IP. |
-| **Prod is a Dedicated or privately networked Enterprise cluster in a supported Azure region** | Linked | Basic and Standard clusters can't be link destinations. Azure private networking for Cluster Linking covers a subset of regions, including eastus, eastus2, centralus and westus2. |
+| **Prod is a Dedicated or privately networked Enterprise cluster in a supported Azure region** | Linked | Basic and Standard clusters can't be link destinations. A CP source needs a Dedicated cluster, an Enterprise cluster with private networking, or (AWS only) a Freight cluster with private networking, and must use a source-initiated link. Azure private networking for Cluster Linking covers a list of supported regions; in the Americas it's canadacentral, eastus, eastus2, centralus, southcentralus, westus2, westus3, mexicocentral and brazilsouth (checked 2 December 2026). Check the target region against Confluent's current list. |
 | **ExpressRoute headroom** | Both | Linked topics copy their full retained history unless we set a later start point. Clean-cutover topics move their app traffic onto ExpressRoute. |
 | **Inventory complete, with a path for every topic** | Both | Topics, consumer groups, producers, connectors, Streams apps and schema subjects, mapped to principals by the RBAC report. |
 
@@ -213,7 +213,7 @@ Mirrored messages keep their CP schema IDs, so those IDs must exist on Prod befo
 
 ```properties
 # schema-registry.properties on every CP Schema Registry node.
-# Schema Linking isn't on by default. A rolling restart applies these.
+# A rolling restart applies these.
 resource.extension.class=io.confluent.schema.exporter.SchemaExporterResourceExtension
 kafkastore.update.handlers=io.confluent.schema.exporter.storage.SchemaExporterUpdateHandler
 # Encrypts the Prod credentials the exporter stores.
@@ -245,9 +245,19 @@ schema-exporter --create --name cp-dc1-to-prod \
 **Per wave**
 
 1. Set each of the wave's subjects to `IMPORT` on Prod before the exporter writes to it (`PUT /mode/<subject>`). Every other subject stays `READWRITE`, so greenfield apps can still register on Prod.
-2. Add the wave's subjects with `schema-exporter --update --name cp-dc1-to-prod --subjects <list>`. The list replaces the old one, so keep the subjects of any open wave in it.
+2. Add the wave's subjects. Confluent requires a pause and a reset around the update, or the exporter skips the new subjects. Pass the full list each time and keep the subjects of any open wave in it.
+
+```bash
+schema-exporter --pause --name cp-dc1-to-prod --schema.registry.url https://cp-sr-01:8081
+schema-exporter --update --name cp-dc1-to-prod --subjects <full-list> --schema.registry.url https://cp-sr-01:8081
+schema-exporter --reset --name cp-dc1-to-prod --schema.registry.url https://cp-sr-01:8081
+schema-exporter --resume --name cp-dc1-to-prod --schema.registry.url https://cp-sr-01:8081
+```
+
 3. Check that subject, version and schema ID match on CP and Prod.
-4. At close-out (section 6.9), remove the subjects from the exporter, set them to `READWRITE` on Prod, and point CI at Prod for them. From then on, CP Schema Registry gets no changes for those subjects.
+4. At close-out (section 6.9), remove the subjects from the exporter (pause, update, reset, resume as above), set them to `READWRITE` on Prod, and point CI at Prod for them. From then on, CP Schema Registry gets no changes for those subjects.
+
+> **Recommendation for the platform team:** keep the wave's subjects in `IMPORT` on Prod while the exporter owns them. Confluent documents `IMPORT` on the destination for the default export and for migration, but doesn't state what a `--context-type NONE` export into the default context requires. To test: in UAT, export one subject with `NONE` into a subject held in `IMPORT`, then into one left in `READWRITE`, and record which succeeds and whether a producer write is rejected in `IMPORT`. Do this before the first linked wave.
 
 **Context choice**
 
@@ -405,7 +415,7 @@ Done when producers and consumers have both run on Prod for 30 minutes with no e
 
 **Rollback**
 
-After promote the Prod topic is independent, and records written to it exist only on Prod. The default is to fix forward on Prod: credentials, schemas and config are the usual causes, and all of them can be fixed without moving data. Going back to CP is the reverse migration from Confluent's migration guide. Stop clients on Prod and delete the original topics on CP. Create a Prod to CP link that CP initiates, and mirror the topics back with consumer offset sync. Then promote on CP and repoint apps. It takes hours, not minutes. It is rehearsed in UAT before the first wave that promotes, and it isn't improvised in the window.
+After promote the Prod topic is independent, and records written to it exist only on Prod. The default is to fix forward on Prod: credentials, schemas and config are the usual causes, and all of them can be fixed without moving data. Going back to CP is a reverse migration. Confluent's migration guide only documents part of it: a reverse link from the new cluster to the original, to leave some consumer groups behind. The full procedure is ours. Stop clients on Prod and delete the original topics on CP. Create a destination-initiated link on CP that pulls from Prod, and mirror the topics back with consumer offset sync. Then promote on CP and repoint apps. It takes hours, not minutes. It is rehearsed in UAT before the first wave that promotes, and it isn't improvised in the window.
 
 ### 6.8 Phase 5: hand off to DR (window end to T+1)
 
@@ -419,7 +429,7 @@ Done when every DR mirror for the wave shows zero lag and the wave's schemas exi
 - App owners and the wave lead check health daily for five business days.
 - Linked schema close-out: remove the wave's subjects from the CP exporter, set them to `READWRITE` on Prod, and point CI schema registration for them at Prod.
 - After the agreed hold period, the CP platform team deletes the wave's CP topics and removes the CP role bindings, ACLs and credentials for its apps. For clean-cutover topics, the hold ends only after the app owner confirms from the business side that nothing was missed across the switch.
-- The cluster link is deleted only when no wave on that CP cluster has an open linked topic, and only after every mirror topic on it shows `STOPPED`. Deleting a link while a topic is `PENDING_STOPPED` can leave that topic unrecoverable.
+- The cluster link is deleted only when no wave on that CP cluster has an open linked topic. Every mirror topic on it must show `STOPPED` first: deleting a link while a topic is `PENDING_STOPPED` can leave that topic unrecoverable. Confluent also refuses to delete a link that still has mirror topics. Promoted topics stay listed as `STOPPED` until the link is gone, so before `confluent kafka link delete`, check that `confluent kafka mirror list --link <link>` shows only `STOPPED` topics, and delete any mirror topic that was never promoted. Save each promoted topic's `Last Source Fetch Offset` and `Status Time` first if the change record needs them, because deleting the link deletes that history.
 
 Done when the wave sheet is closed and the change ticket records actual timings for each phase.
 
@@ -449,7 +459,7 @@ Consumers on Prod stop seeing new data while producers still write to CP. Data i
 
 ### 7.5 Promote fails or hangs
 
-Producers are already stopped, so the outage clock is running. Promote fails if it can't confirm the topic has caught up, which usually means the link is down. A promote stuck in `PENDING_MIRROR` means a group that is already active on Prod is still in the offset filter: remove it and retry. Otherwise restore the link and retry. If that can't happen inside the window, restart producers on CP, roll consumers back, and close the window. `mirror failover` is used here only if CP itself is lost, with incident approval and acceptance that the records in the lag window are gone.
+Producers are already stopped, so the outage clock is running. Promote fails if it can't confirm the topic has caught up, which usually means the link is down. After promote the topic sits in `PENDING_STOPPED` until the final sync finishes. Promote has to roll back group offsets, which it can't while consumers on Prod use a group that's still in the offset filter, so remove those groups and retry. Otherwise check the link's state-transition errors, restore the link and retry. Don't delete the link while a topic is `PENDING_STOPPED`. If that can't happen inside the window, restart producers on CP, roll consumers back, and close the window. `mirror failover` is used here only if CP itself is lost, with incident approval and acceptance that the records in the lag window are gone.
 
 ### 7.6 Producers can't write on Prod
 
@@ -487,7 +497,7 @@ Linked topics not yet promoted only exist in full on CP. With incident approval,
 |---|---|---|
 | **Which topics meet a link trigger?** | App owners, compliance | Sets which topics, CP clusters and registries need a link and an exporter. |
 | **Version, metadata mode, listeners and auth of each CP cluster with linked topics** | CP platform team | Below 7.1 means an upgrade first. Below 7.6 on Connect blocks offset carry-over. |
-| **Is `confluent.cluster.link.enable` already set on those CP brokers?** | CP platform team | If not, each such cluster needs a rolling restart before its first linked wave. |
+| **Does any CP broker set `confluent.cluster.link.enable=false`?** | CP platform team | It defaults to `true` from CP 7.0.0. A cluster that disables it needs a rolling restart before its first linked wave. |
 | **Can the CP Schema Registry exporter reach Prod Schema Registry privately?** | Network team, Confluent | Schema Linking is part of every linked wave. |
 | **Schema ID ranges in use on each CP registry and on Prod** | Platform team | Decides between the default context and one context per source. |
 | **Can Prod Schema Registry export subjects it holds in `IMPORT` mode on to DR?** | Confluent | Decides how linked schemas reach DR before close-out. |

@@ -1,0 +1,46 @@
+# One Application per region for the infrastructure CRs (regions/<region>).
+# RollingSync syncs ONE region per step and waits for it to be Healthy before the next.
+# Rolling two regions in parallel can drop partitions below min.insync.replicas (CFK MRC docs).
+# Requires ApplicationSet progressive syncs to be enabled on the ArgoCD install
+# (applicationsetcontroller.enable.progressive.syncs=true). Not tested in the sandbox.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: cfk-mrc-platform
+  namespace: argocd
+spec:
+  generators:
+    - list:
+        elements:
+          # cluster = the ArgoCD cluster name registered for that region's Kubernetes cluster
+          - {region: central, cluster: k8s-central}
+          - {region: east,    cluster: k8s-east}
+          - {region: west,    cluster: k8s-west}
+  strategy:
+    type: RollingSync
+    rollingSync:
+      steps:
+        # Tiebreaker first: it carries one KRaft voter and the observers, and nothing serves from it.
+        - matchExpressions: [{key: region, operator: In, values: [central]}]
+          maxUpdate: 1
+        - matchExpressions: [{key: region, operator: In, values: [east]}]
+          maxUpdate: 1
+        - matchExpressions: [{key: region, operator: In, values: [west]}]
+          maxUpdate: 1
+  template:
+    metadata:
+      name: 'cfk-mrc-{{region}}'
+      labels:
+        region: '{{region}}'
+    spec:
+      project: default
+      source:
+        repoURL: https://git.example.com/platform/cfk-mrc-gitops.git
+        targetRevision: main
+        path: 'regions/{{region}}'
+      destination:
+        name: '{{cluster}}'
+        namespace: '{{region}}'
+      syncPolicy:
+        # RollingSync drives the syncs; don't let each Application self-heal on its own schedule.
+        syncOptions: [ServerSideApply=true]

@@ -1,0 +1,31 @@
+# Region overlay: east (full region, 2 sync replicas per partition).
+# Only per-region values live here. broker-id-offset values are immutable after creation and
+# must be spread far enough apart for growth (0 / 100 / 200).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: east
+resources:
+  - namespace.yaml
+  - ../../base
+patches:
+  - target: {kind: KRaftController, name: kraftcontroller}
+    patch: |
+      - op: replace
+        path: /metadata/annotations/platform.confluent.io~1broker-id-offset
+        value: "9990"          # must equal this region's nodeId in controllerQuorumVoters
+  - target: {kind: Kafka, name: kafka}
+    patch: |
+      - op: replace
+        path: /metadata/annotations/platform.confluent.io~1broker-id-offset
+        value: "0"
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: replace
+        path: /spec/dependencies/kRaftController/clusterRef/namespace
+        value: east
+  - target: {kind: KafkaRestClass, name: default}
+    patch: |
+      - op: replace
+        path: /spec/kafkaClusterRef/namespace
+        value: east

@@ -1,10 +1,10 @@
-# Confluent Cloud one-click DR: setup guide and runbook
+# Confluent Cloud one-click DR between PrivateLink clusters: setup guide and runbook
 
-GoodLabs Studio · v0.2 · 2026-11-12 · Draft for review
+GoodLabs Studio · v0.3 · 2026-11-23 · Draft for review
 
 ## 1. Purpose and summary
 
-This page sets up one-click DR on Confluent Cloud. Confluent calls the feature Automatic Failover. Two Dedicated clusters in different regions are joined into a switchover pair. Clients connect to one global bootstrap URL, and a single failover command moves every client to the other cluster.
+This page sets up one-click DR on Confluent Cloud. Confluent calls the feature Automatic Failover. Two Dedicated clusters on PrivateLink networks, in different regions, are joined into a switchover pair. Neither cluster has a public endpoint. Confluent supports this case: "Public and Private Link / Private Service Connect endpoints are supported. Endpoint pairs must be of matching networking type." Clients connect to one global bootstrap URL, and a single failover command moves every client to the other cluster.
 
 We recommend the platform team owns the whole DR pair: both clusters, the one bidirectional cluster link, the switchover pair and the failover decision. App teams own their topics, consumer groups and principals through prefix RBAC. They don't own cluster links. Automatic Failover allows only one link per pair, and that link must mirror every topic, so per-team links aren't possible.
 
@@ -14,7 +14,7 @@ We don't plan on the Console for this setup end to end. The docs give no Console
 |---|---|
 | 2 | How the pieces fit together |
 | 3 | Readiness checks before any build work |
-| 4 | High-level guide: what happens where, and who owns it |
+| 4 | High-level guide: what happens where, who owns it, and the PrivateLink network work |
 | 5 | The setup runbook, phase by phase, with checks and rollback |
 | 6 | Failover, restore and failback commands |
 | 7 | Open questions and next steps |
@@ -52,16 +52,17 @@ Run these before Phase 1. Any "No" stops the build.
 | Check | Requirement | Why it matters |
 |---|---|---|
 | Cluster type | Dedicated or Enterprise on both sides. This page assumes Dedicated. | Basic, Standard and Freight aren't supported. |
-| Region | Neither cluster in AWS `us-west-2`. | Excluded during Limited Availability. |
+| Region | For production, neither cluster in AWS `us-west-2`. Both regions on Confluent's supported list for private Cluster Linking. | Confluent lists `us-west-2` as a production disqualifier during Limited Availability. The link between two private clusters only works in listed regions. |
 | Organization | Both clusters in the same organization. Different environments are allowed. | Pairs can't span organizations. |
 | Consumer groups | Under 1,000 active groups per cluster. | Limited Availability limit. |
 | Client versions | Every producer and consumer on Kafka client 4.0 or later (Java, librdkafka, Python, Go, .NET, Node.js). | Older clients can't re-bootstrap. REST Proxy clients aren't supported. |
 | Client credentials | OAuth or Global API keys. | Cluster-scoped API keys can't fail over. |
 | Transactions | No pipeline depends on exactly-once across failover. | Mirror topics don't support transactions. Failover can leave hung transactions. |
 | Stateful apps | Kafka Streams, ksqlDB, Flink and managed connectors have a separate failover plan. | Automatic Failover doesn't move them. |
-| Other links | Neither cluster is the destination of another link, has another bidirectional link, or is the source of a source-initiated link. | These break the pair or stop replicating when the cluster is passive. |
+| Other links | Neither cluster is the destination of another link, has another bidirectional link, or is the source of a source-initiated link. | These break the pair or stop replicating when the cluster is passive. A link from a third cluster into the primary blocks the pair. |
 | Link connection mode | The DR link uses `connection.mode=OUTBOUND` (the default) on both clusters. | `INBOUND` isn't supported for the pair's link. |
-| DNS | Internal resolvers can resolve `*.global.glb.confluent.cloud` over public DNS. | Clients can't find the global URL otherwise. |
+| DNS | Internal resolvers can resolve `*.global.glb.confluent.cloud` over public DNS, and both clusters' private zones resolve from every client network. | Clients can't find the global URL or the active cluster otherwise. |
+| Cross-region reach | Every client network and the admin host reach the PrivateLink endpoints of both clusters. | Confluent makes the customer responsible for the cross-region path. |
 | Forward proxies | Any proxy in the client path passes TLS SNI unchanged. | Stripping or rewriting SNI breaks failover. |
 | Tooling | Confluent CLI 4.78.0 or later. Terraform provider `confluentinc/confluent` 2.88.0 or later. | Older versions don't have the switchover commands or resources. |
 | Cloud tags | Tags, including CSFLE tags, are applied on both clusters. | Tags don't sync between paired clusters. |
@@ -94,8 +95,32 @@ We recommend Terraform for every resource in Phases 1 to 7, with the CLI command
 3. Create one Dedicated cluster per region on those networks, with the same CKU count. Turn on BYOK on both before pairing if it's used.
 4. Create the service account for the link and grant it `CloudClusterAdmin` on both clusters.
 5. Create the AWS VPC endpoints for both clusters. Clients in region A must reach the region B endpoint, and the reverse.
-6. Switch to the CLI for Phases 3 to 5.
-7. Use the Console afterwards to check the link and mirror topics on the secondary cluster, and to watch mirroring lag.
+6. Switch to the CLI for Phases 3 to 5, on the admin host described in 5.1.
+7. Use the Console afterwards to check the link and mirror topics on the secondary cluster, and to watch mirroring lag. Links show on the Environments page, Cluster links tab, and only when the browser can reach the clusters over PrivateLink.
+
+### 4.3 PrivateLink network work
+
+Confluent runs the clusters, the private path the cluster link uses between them, and the public global DNS name. Everything on the client side of PrivateLink belongs to the platform and network teams. Confluent states: "You are responsible for provisioning the cross-region network path between clusters. For example, clients in region A must be able to reach your Private Link / Private Service Connect in region B."
+
+| Piece | Who provides it | Done when |
+|---|---|---|
+| Private path for the bidirectional link | Confluent, for Dedicated private-to-private links in one organization, in the regions the Cluster Linking private networking page lists | Both link sides show `ACTIVE` (Phase 3) |
+| Global name `*.global.glb.confluent.cloud` | Confluent, in public DNS | Endpoint pair is `READY` (Phase 5) |
+| PrivateLink endpoints to both clusters from every client network | Network team | A host in each region gets a TLS handshake from both clusters |
+| Private DNS zones for both clusters, resolvable from every client network and on-premises resolver | Network team | Both clusters' private hostnames resolve to local endpoint IPs everywhere clients run |
+| Public DNS path for the global zone | Network team | On-premises resolvers forward `global.glb.confluent.cloud` to public DNS |
+| Security groups or NSGs | Network team | Both endpoint sets allow 443 and 9092 from every client CIDR and the admin host |
+| SNI passthrough | Network team | Every proxy in the client path passes SNI unchanged |
+
+How a client reaches the active cluster through the global URL:
+
+1. The client looks up `glkc-<sw-id>-<se-id>.global.glb.confluent.cloud` through public DNS.
+2. Confluent's answer points to the active member's private hostname, shown per side in `confluent switchover endpoint describe`.
+3. The client's private zone for that cluster resolves the hostname to its local PrivateLink endpoint IP.
+4. The client opens TLS with that hostname in SNI and lands on the active cluster.
+5. After failover, step 2 points to the other cluster. Clients with `metadata.recovery.strategy=rebootstrap` look up the global name again and follow it.
+
+> **Recommendation for the platform team:** Confluent documents the public DNS requirement, the SNI requirement and the move to the new active cluster. The record type in step 2 (a CNAME to the private hostname) is our inference, and it's why both private zones must resolve from every client network. To test: from each client region, look up the global name before and after the planned failover in Phase 8 and confirm it follows the active cluster to its PrivateLink IP.
 
 ## 5. Setup runbook
 
@@ -107,13 +132,15 @@ Set these once in the operator's shell. Never commit secrets.
 export ORG=<org-id>
 export PRIMARY_ENV=<env-id>          SECONDARY_ENV=<env-id>
 export PRIMARY_LKC=<lkc-id>          SECONDARY_LKC=<lkc-id>
-export PRIMARY_LKC_BOOTSTRAP=<host:9092>
-export SECONDARY_LKC_BOOTSTRAP=<host:9092>
+export PRIMARY_LKC_BOOTSTRAP=<private-host:9092>     # PrivateLink bootstrap from the cluster's endpoints
+export SECONDARY_LKC_BOOTSTRAP=<private-host:9092>
 export PRIMARY_NETWORK=<n-id>        SECONDARY_NETWORK=<n-id>   # PrivateLink networks, used in Phase 5
 export PAIR_ENV=$PRIMARY_ENV         # environment that hosts the switchover pair
 export PRIMARY_CLUSTER_CRN="crn://confluent.cloud/organization=$ORG/environment=$PRIMARY_ENV/cloud-cluster=$PRIMARY_LKC"
 export SECONDARY_CLUSTER_CRN="crn://confluent.cloud/organization=$ORG/environment=$SECONDARY_ENV/cloud-cluster=$SECONDARY_LKC"
 ```
+
+Run every command from one admin host with internet access to `api.confluent.cloud` and a PrivateLink path, with private DNS, to both clusters. Link, topic and mirror commands go to each cluster's private endpoint.
 
 The operator runs Confluent CLI 4.78.0 or later and needs `OrganizationAdmin` or `EnvironmentAdmin`. The pair and failover API doesn't accept OAuth during Limited Availability, so the operator uses a Cloud API key from a service account with one of those roles.
 
@@ -196,6 +223,10 @@ Don't set `connection.mode`. The default, `OUTBOUND`, is required on both cluste
 
 `auto.create.mirror.topics.enable=true` departs from our usual default of `false`. Automatic Failover requires every topic to be mirrored, and mirroring `*` automatically is how new topics stay protected.
 
+Each side's `--remote-bootstrap-server` is the other cluster's PrivateLink bootstrap. Confluent states that link commands "require that the location where you are running them has access to the destination cluster", so the admin host must reach both clusters.
+
+> **Recommendation for the platform team:** the tutorial's worked example uses public clusters, so the remote PrivateLink bootstrap for a private-to-private link is our inference from the supported-combinations table. To test: both sides show `ACTIVE` within a few minutes of the second create. If not, open a Support case before Phase 4.
+
 Create the link on the primary first. Wait for the command to succeed before creating the secondary side. If both sides are created at about the same time they can get different link IDs, and the pair later fails with `REMOTE_LINK_NOT_FOUND`.
 
 ```bash
@@ -260,7 +291,7 @@ export SE=<se-id>
 confluent switchover endpoint describe $SE --environment $PAIR_ENV
 ```
 
-> **Recommendation for the platform team:** The tutorial only walks through public endpoints. The `private` type and network CRN come from the CLI reference and the API spec, not from a worked example. To test: on the sandbox pair, the endpoint reaches `READY`, the global URL resolves to the PrivateLink endpoint of the active cluster from both client regions, and a client in each region connects through it. Must pass before the production build.
+> **Recommendation for the platform team:** The tutorial supports matching Private Link endpoint pairs but only walks through public endpoints. The `private` type and network CRN come from the CLI reference and the API spec, not from a worked example. To test: on the sandbox pair, the endpoint reaches `READY`, the global URL resolves to the PrivateLink endpoint of the active cluster from both client regions, and a client in each region connects through it. Must pass before the production build.
 
 No CLI command, API response or Terraform output returns the global URL. Build it from the two IDs:
 
@@ -277,7 +308,7 @@ Owner: platform team. Tool: CLI or Terraform.
 Automatic Failover doesn't fail over Schema Registry. Set up a Schema Linking exporter from the primary environment's Schema Registry to the secondary's, and keep the secondary in `IMPORT` mode so only the exporter writes there.
 
 1. If schemas live in the default context, export into the secondary's default context. ksqlDB, broker-side Schema ID Validation and the topic viewer on mirror topics need that.
-2. If the client uses named contexts per business unit, run one exporter per context and keep the context name the same on the secondary.
+2. If schemas use named contexts per business unit, run one exporter per context and keep the context name the same on the secondary.
 3. Set `confluent.key.schema.validation` and `confluent.value.schema.validation` on topics in Terraform, on both clusters. Cluster Linking doesn't copy them. If topics also use `confluent.schema.validation.context.name`, set it on both clusters the same way. That one is our addition, not named in the Automatic Failover docs.
 
 Exporters are limited to 10 per environment with the Essentials package and 100 with Advanced.

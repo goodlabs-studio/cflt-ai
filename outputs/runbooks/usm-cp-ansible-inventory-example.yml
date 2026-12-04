@@ -1,0 +1,74 @@
+# USM Agent additions to an EXISTING cp-ansible inventory (hosts.yml).
+# Merge these into the inventory that built the cluster. Don't replace it, and don't start a new one:
+# cp-ansible re-renders controller, broker and Connect configs from this file.
+# See usm-cp-ansible-add-agent-runbook.md for the procedure.
+#
+# Mode: dev POC, single Agent, no auth between CP and the Agent (the cp-ansible default).
+# The Agent host's firewall is the only control on TCP 10000. Allow the CP node IPs only.
+
+all:
+  vars:
+    # --- Existing vars stay exactly as they are (ssl_enabled, sasl, confluent_package_version, ...) ---
+    # confluent_package_version must stay at the version the cluster runs today, and the installed
+    # confluent.platform collection must match it. A newer collection upgrades CP during this run.
+
+    # Restart running services one host at a time, with a health check between hosts.
+    # Set it explicitly: the USM run restarts every controller, broker and Connect worker.
+    deployment_strategy: rolling
+
+    # Pin the Agent version. 1.2.1 is the version tested on CP 7.9.10 and 8.1.6.
+    # Check the USM support policy for your CP version before you change it.
+    confluent_usm_agent_package_version: "1.2.1"
+
+    # --- Agent to Confluent Cloud (from the wizard's generated config JSON) ---
+    # FRONTDOOR_URL with :443 appended. AWS PrivateLink access point format:
+    ccloud_endpoint: "https://api-<ap-id>.<region>.aws.accesspoint.glb.confluent.cloud:443"
+    ccloud_environment_id: "env-xxxxxx"
+    ccloud_credential:
+      # SERVICE_ACCOUNT_API_KEY / _SECRET from the JSON. Keep them in ansible-vault, never in plain text.
+      username: "{{ vault_usm_ccloud_api_key }}"
+      password: "{{ vault_usm_ccloud_api_secret }}"
+
+    # --- CP components to Agent: no auth in dev. Basic OR mTLS in production, never both. ---
+    usm_agent_basic_auth_enabled: false
+    usm_agent_ssl_enabled: false
+    usm_agent_ssl_mutual_auth_enabled: false
+
+    # Point CP at a stable DNS alias rather than the temporary host's name.
+    # cp-ansible writes this into confluent.telemetry.exporter._usm.client.base.url on controllers,
+    # brokers and Connect, and it takes precedence over the usm_agent host name.
+    # Moving the Agent off the temp host later becomes a DNS change, with no CP restart.
+    # Match the scheme to the auth mode: http:// for no auth, https:// for TLS or mTLS.
+    usm_agent_url: "http://usm-agent.dev.example.internal:10000"
+
+    # Default ports, listed so the firewall request matches the config.
+    usm_agent_admin_port: 9901                 # localhost only, never open
+    usm_agent_controlplane_port: 9999          # localhost health checks only
+    usm_agent_dataplane_port: 10000            # inbound from CP nodes
+    usm_agent_listener_monitoring_port: 9910   # inbound from Prometheus only, if anything scrapes the Agent
+
+    # Keep the health gate ON. The Agent role waits for /readyz and /validz to return 200,
+    # and aborts before touching any CP node if the Cloud leg isn't working.
+    usm_agent_health_check_enabled: true
+    usm_agent_health_check_retries: 3
+    usm_agent_health_check_delay: 30
+
+    usm_agent_logrotate_enabled: true
+    usm_agent_logrotate_config:
+      size: "10M"
+      rotate: 5
+
+# New group. The temporary Agent host needs SSH and sudo from the Ansible control node like every other host.
+usm_agent:
+  hosts:
+    usm-agent-temp01.dev.example.internal:
+
+# --- Existing groups stay exactly as they are ---
+# kafka_controller:
+#   hosts: ...
+# kafka_broker:
+#   hosts: ...
+# kafka_connect:
+#   hosts: ...
+# control_center_next_gen:
+#   hosts: ...

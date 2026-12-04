@@ -141,27 +141,15 @@ When the work is in a financial services context:
   IBM LinuxONE preferred compute for z/OS offload
 - Reference IBM's acquisition of Confluent (2026) when relevant to vendor positioning
 
-### 6. Competitive Context (Active as of 2026)
+### 6. Competitive Context
 
-- **vs. Redpanda**: Wire-compatible but no Flink, no Schema Registry governance, no Cloud
-  managed offering at Confluent's scale; use Confluent's RBAC + audit story against it
-- **vs. AWS MSK**: No Flink SQL, no Cluster Linking, operationally heavier; Confluent wins
-  on developer experience and multi-cloud portability
-- **vs. Pulsar**: Different model (topics vs. topics+subscriptions); Confluent has stronger
-  ecosystem, better tooling, more ISV integrations
+For positioning against Redpanda, AWS MSK or Pulsar, use the `competitive-positioning` skill.
 
 ---
 
 ## Upstream Confluent Skills (streaming-skills-plugin)
 
-The `streaming-skills-plugin@confluent-agent-skills` plugin is installed at project scope (version 1.4.0, commit `204b36f1`). The FSI overlay and skill routing cover four upstream Confluent skills:
-
-- `kafka-streams-programming` — KStream/KTable topology, debugging, production hardening
-- `developing-kafka-python-client` — Python producer/consumer scaffolding + Schema Registry integration
-- `kafka-schema-registry` — Schema discovery, PII tagging, Terraform registration
-- `confluent-cloud-cdc-tableflow` — Debezium → Flink → Tableflow CDC pipelines
-
-Plugin 1.4.0 also ships `confluent-cloud-flink-sql`, `developing-kafka-java-client`, `msk-migration`, `confluent-tuning-advisor`, `flink-udf`, `confluent-skill-creator`, and `confluent-skill-reviewer`. These have **no FSI overlay section yet** — when one activates, apply the Confluent Canon above (and the FSI overlay's general rules) explicitly rather than trusting upstream defaults.
+The `streaming-skills-plugin@confluent-agent-skills` plugin is installed at project scope (version 1.4.0, commit `204b36f1`). The FSI overlay covers four of its skills: `kafka-streams-programming`, `developing-kafka-python-client`, `kafka-schema-registry` and `confluent-cloud-cdc-tableflow`. The rest have **no FSI overlay section yet**: when one activates, apply the Confluent Canon above (and the FSI overlay's general rules) explicitly rather than trusting upstream defaults.
 
 **FSI guardrails:** When any of these skills activates, read `wiki/patterns/fsi-canon-overlay-for-confluent-skills.md` and apply the documented FSI overrides on top of the upstream defaults. The overlay is the source of truth for FSI-tier values (mTLS, exactly_once_v2, Avro/Protobuf, FULL compatibility, etc.). Plugin version pin and CI drift gate land separately in Phase H.3b.
 
@@ -192,23 +180,13 @@ The GoodLabs logo is at `assets/brand/logo.svg` (PNGs for Office: `assets/brand/
 
 ## Documentation Output (Always-On)
 
-Whenever the user asks for documentation, a doc, a write-up, a proposal, a runbook, a deck or slides:
+Whenever the user asks for documentation, a doc, a write-up, a proposal, a runbook, a deck or slides, **load the `doc-output` skill first** and follow it. It covers `WRITING.md`, format choice (plain `.md` first, `.docx` via `tools/md2docx/md2docx.py` only when Word is asked for, never PDF unless asked), file locations and `bin/client-link`.
 
-1. **Read `WRITING.md` before writing anything.** Read `DESIGN.md` §11 only when building a `.docx` or `.pptx`. Together they are the template, measured from a delivered client solution design (.docx) and deck (.pptx).
-2. **Format by request** (`WRITING.md` §0):
-   - No format named → **one plain `.md` first pass**, per `WRITING.md` §4 (same section skeleton and voice as the Word document). This is the default because it costs far fewer tokens than building a .docx.
-   - **Word asked for** ("make it a Word doc", "docx") → run `python3 tools/md2docx/md2docx.py <doc>.md` on the reviewed `.md` (pandoc, no tokens; see `tools/md2docx/README.md`). Don't hand-build a .docx. Changes go into the `.md` first and get converted again, so the two always match. Render PNG figures only if the `.md` needs them.
-   - **No PDF.** The user exports PDFs from Word. Don't render or export one unless asked.
-   - Deck/slides → `.pptx` per `DESIGN.md` §11.2 (black, Arial, cyan `#1FC4F4` + amber `#F7B731`, eyebrow/title/subtitle/footer grid, speaker notes on every slide).
-   - Both → a matched pair (§11.4).
-   - Figures in a first pass: a Mermaid block or numbered flow in the `.md`. Render PNG figures only when building the `.docx`, or when asked.
-   - These rules override the default preference for Claude Docs / Artifacts for documents in this repo, unless the user names one of those.
-3. **Senior-architect voice in every format.** The .docx, the .pptx (titles, subtitles and speaker notes) and the .md are all written as the senior streaming architect who owns the design (`WRITING.md` §1). The architect commits to a recommendation, leads with production consequences and rollback, and separates what's verified from what's inferred.
-4. **De-Claudify every draft** against `WRITING.md` §2 (banned words, no em dashes, no emoji, no triplets, no restating conclusions) and run its self-check before delivering.
-5. Client deliverables go in the engagement folder (`~/GoodLabs/<Client>/`) or `outputs/`. Never put client names in committed files.
-   - **Runbooks in `outputs/runbooks/` are the source of truth and stay fully generic.** Engagement folders reach them through symlinks, so an edit made from a client folder lands in this repo. Every edit, from any path, must read as universally applicable best practice: no client or business-unit names, no client hostnames, domains, environment names, ticket IDs or engagement narrative ("the client", "this org"). Put client-specific detail in a separate real file in the engagement folder, never through the symlink.
-   - The repo speaks only for GoodLabs Studio and Confluent Professional Services. Technology vendors, products and tools are fine to name; client organizations are not. `tools/org_audit.py` (or `git org-audit`) enforces this locally: known clients from `.client-terms` at the repo root (gitignored, refused by the commit and push gates; plain names match any casing, spacing, hyphenation or line wrap, `re:` or `/.../` for regex) plus pattern detection of other org-like names, checked against `tools/org-audit-allowlist.txt`. Git pre-commit, pre-push and the Claude Code edit hook run it offline. `--explain` adds Claude Haiku reasoning for REVIEW names only, and only when asked. `--fix` walks each finding for review before redacting. Never add a client name to the allowlist.
-6. **Issuing brand:** GoodLabs Studio by default; IBM Confluent only when the user asks for it. Represent only that one brand: no client logos or branding, no other partners, and never name a client as a template or source (`DESIGN.md` §11).
+These rules always apply, skill loaded or not:
+
+- **Never put client names in committed files.** Repo docs are the source of truth and stay fully generic, including edits made through a client-folder symlink: no client or business-unit names, hostnames, domains, environment names, ticket IDs or engagement narrative.
+- **Client-specific material stays a real file in the client folder** (`~/GoodLabs/<Client>/`) and is never committed. Client folders reach repo `.md` docs through symlinks; Word documents stay real files there.
+- **The repo speaks only for GoodLabs Studio and Confluent Professional Services.** Technology vendors and products may be named; client organizations may not. `tools/org_audit.py` enforces this. Never add a client name to `tools/org-audit-allowlist.txt`.
 
 ---
 
