@@ -6,7 +6,7 @@ GoodLabs Studio · Reference scaffold · 2026-11-25 · Dummy values, not deploya
 
 This is a starting layout for one repo that manages a 2.5-DC Multi-Region Cluster on Confluent for Kubernetes (CFK). It splits the CRs by how many regions may apply them. Infrastructure CRs (`KRaftController`, `Kafka`, `KafkaRestClass`) go to every region, each with its own overlay. Cluster-scoped objects (`KafkaTopic`, `ConfluentRolebinding`) go to exactly one region: the owner.
 
-The split exists because the regional CFK operators never coordinate. Each one sees only its own Kubernetes cluster. In the 2026-11-25 sandbox, the same topic CR applied in two regions with drift correction caused the two operators to overwrite each other 9 times in 3 minutes. Deleting a duplicate CR deleted the topic from the whole cluster. The runbook `outputs/runbooks/mrc-dr-recovery-rolling-restart-runbook.md` has the full test results.
+The split exists because the regional CFK operators never coordinate. Each one sees only its own Kubernetes cluster. In the 2026-11-25 sandbox, the same topic CR applied in two regions with drift correction caused the two operators to overwrite each other 9 times in 3 minutes. Deleting a duplicate CR deleted the topic from the whole cluster. The runbook `outputs/runbooks/mrc/mrc-dr-recovery-rolling-restart-runbook.md` has the full test results.
 
 ## 2. Layout
 

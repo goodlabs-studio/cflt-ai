@@ -254,7 +254,7 @@ Tested: after this sequence the CRs were gone, both topics and their data were i
 
 ## Related
 
-- [DR — Multi-Region Cluster](../../wiki/patterns/dr-multi-region-cluster.md) — the 2.5-cluster
+- [DR — Multi-Region Cluster](../../../wiki/patterns/dr-multi-region-cluster.md) — the 2.5-cluster
   MRC DR pattern (replica placement, observer promotion, failover/failback mechanics) this
   runbook assumes
 - [CFK Multi-Region Deployment](https://docs.confluent.io/operator/current/co-multi-region.html): per-region operators, networking modes, rolling-restart sequencing

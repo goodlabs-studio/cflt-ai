@@ -1,10 +1,10 @@
 **CONFLUENT CLOUD AUTOMATIC FAILOVER · PRIVATELINK**
 
-# One call moves the data. The network moves the clients.
+# Automatic Failover over PrivateLink at a glance
 
 Sriram Kannan, Confluent Professional Services · December 2026
 
-Automatic Failover pairs two PrivateLink clusters in different regions over one bidirectional cluster link and fails them over with a single API call. The global bootstrap URL follows the active cluster. Clients follow it only when every client network can reach both regions.
+Automatic Failover pairs two PrivateLink clusters in different regions over one bidirectional cluster link and fails them over with a single API call that the customer makes. The global bootstrap URL follows the active cluster. Clients follow it only when every client network can reach both regions.
 
 ## 1. Purpose and summary
 
@@ -12,14 +12,14 @@ Automatic Failover pairs two Dedicated or Enterprise clusters in different regio
 
 We recommend Automatic Failover for regional DR of stateless Kafka 4.0 clients that authenticate with a Global API key or OAuth. Stateful applications join once their app team's state plan passes the pilot (section 4.4). Build it with the REST API. Prove it in non-production with a planned and an unplanned failover before any production client moves. Tier-1 means a workload whose recovery point or recovery time is set by regulation or a contract. The customer's risk or architecture board assigns the tier. Tier-1 workloads stay on manual Cluster Linking DR (section 9) until Confluent publishes a written RTO and the section 7.9 gates pass. Manual DR uses the same link rules, so moving to Automatic Failover later adds a pair to the existing link instead of rebuilding it.
 
-The design rests on four facts:
+Four points shape the design:
 
 - One bidirectional link, one switchover pair and one endpoint pair give a single call that promotes the secondary, reverses replication and moves the global bootstrap URL [1][3].
 - Confluent runs the clusters and the cluster link. The platform and network teams own the path from every client network to both regions [1].
 - Kafka traffic flows over PrivateLink to the active cluster. Only the global URL lookup uses public DNS [1].
-- An unplanned failover leaves unmirrored records on cluster A. Reading them back needs a Confluent Support allow-list, and RESTORE permanently deletes what wasn't copied off first [1]. Confluent publishes no RPO or RTO (section 5.3).
+- An unplanned failover leaves unmirrored records on cluster A. Reading them back needs a Confluent Support allow-list, and RESTORE permanently deletes what wasn't copied off first [1]. Confluent describes the RPO and RTO as low but publishes no figures or SLA for either [1] (section 5.3).
 
-The pair moves the data and the DNS answer. The network moves the clients. A client with no route or private DNS to region B resolves the global URL correctly after failover and then times out, and nothing in the pair's status shows it. Most of the build effort, and most of the risk, sits on the client side of PrivateLink (section 6).
+The pair moves the data and the DNS answer, but clients follow only if their network can reach the other region. A client with no route or private DNS to region B resolves the global URL correctly after failover and then times out, and nothing in the pair's status shows it. Most of the build effort, and most of the risk, sits on the client side of PrivateLink (section 6).
 
 ![Figure 1](cc-automatic-failover-privatelink-reference-architecture-figures/architecture.png)
 
@@ -77,7 +77,7 @@ This table decides which application profiles can use Automatic Failover. Each r
 
 Manual DR, in section 9, is the default for every row marked No.
 
-## 2. Confluent runs the clusters, the platform team runs the path to them
+## 2. Architecture and ownership
 
 Figure 1 shows where each component below lives and how they connect.
 
@@ -114,7 +114,7 @@ Reading the pair needs `EnvironmentOperator` or higher. The tutorial says a 403 
 
 Every client network needs a path to both regions. The global URL follows the active member, so a client in region B needs region A's endpoint after a failover to A, and a client in region A needs region B's endpoint after a failover to B [1]. Section 6 covers the paths.
 
-## 3. It fits stateless clients first, and stateful apps with a state plan
+## 3. Fit, limits and prerequisites
 
 ### 3.1 Where the design fits
 
@@ -122,7 +122,7 @@ The design fits stateless producers and consumers on Kafka 4.0 clients in a supp
 
 ### 3.2 Not supported or not documented
 
-These configurations are blocked for this design. Some of them look like they should work, because each part they depend on is documented. That isn't support.
+These configurations are blocked for this design. Some look as if they should work because each part is documented on its own, but that doesn't make the combination supported.
 
 | Configuration | Status | What Confluent documents | Do instead | Covered in |
 |---|---|---|---|---|
@@ -137,7 +137,7 @@ These configurations are blocked for this design. Some of them look like they sh
 | Case | Status | What Confluent states | Do instead |
 |---|---|---|---|
 | **Production in AWS `us-west-2`** | Not supported | Excluded from production use during Limited Availability [1] | Manual DR (section 9) |
-| **Both clusters in the same region** | Not supported | Bidirectional links on Enterprise clusters work only across regions [4] | Two regions |
+| **Both Enterprise clusters in the same region** | Not supported | Bidirectional links on Enterprise clusters work only across regions [4] | Two regions |
 | **One PrivateLink cluster and one public cluster** | Not supported | "Endpoint pairs must be matching networking type" [1] | Make both clusters private |
 | **More than 1,000 active consumer groups** | Not supported | Not supported above the limit [1] | Split workloads across pairs, or manual DR |
 | **Kafka client older than 4.0, or REST API clients** | Not supported | Clients must be Kafka 4.0 or later. REST API clients are excluded [1] | Upgrade the client library, or stay on manual DR |
@@ -149,7 +149,7 @@ These configurations are blocked for this design. Some of them look like they sh
 
 ### 3.4 The standing link estate
 
-Standardizing on Cluster Linking means many links run at once. The tutorial restricts the two members of a pair, not the rest of the estate. Read these rules as the boundary.
+Standardizing on Cluster Linking means many links run at once. The tutorial restricts the two members of a pair, not the rest of the estate.
 
 **What the pair's members can't have.** Neither member can be the destination of any other link. Neither can have a second bidirectional link. Neither can be the source of a source-initiated link (`connection.mode=INBOUND` on the other cluster) to a third cluster, because that link stops whenever the member is passive [1]. In a pilot, a pair built with an extra link on a member went to `FAILED` with the message "Multiple Cluster Links exist" [1].
 
@@ -174,7 +174,7 @@ Standardizing on Cluster Linking means many links run at once. The tutorial rest
 | **BYOK** | If enabled, configured on both clusters before pairing [1] | [1] |
 | **Billing** | Billing starts December 1, 2026. The docs give no price or formula (section 10) | [1] |
 
-## 4. Clients see one bootstrap and one identity
+## 4. Client design
 
 ### 4.1 Client routing: global bootstrap or client-side cutover
 
@@ -220,7 +220,7 @@ metadata.recovery.strategy=rebootstrap
 metadata.recovery.rebootstrap.trigger.ms=30000
 ```
 
-The OAuth variant replaces the three authentication lines and leaves the rest unchanged. The example is for Java on Kafka client 4.1 or later, using the client credential properties. Java on 4.0.x uses the JAAS options instead, as described in [13]. `extension_logicalCluster` is left out for a pair, as the tutorial requires [1].
+The OAuth variant replaces the three authentication lines and leaves the rest unchanged. The example is for Java on Kafka client 4.1 or later, using the client credential properties. Java on 4.0.x uses the JAAS options instead, as described in Confluent's Java OAuth client page (section 12) [13]. `extension_logicalCluster` is left out for a pair, as the tutorial requires [1].
 
 ```properties
 # Java producers and consumers on Kafka client 4.1.0 or later
@@ -271,7 +271,7 @@ As a JVM practice, cache DNS answers for seconds, not forever (`networkaddress.c
 
 > **Recommendation for app teams:** Keep `enable.idempotence=true`. It removes duplicates from retries within one producer session. Confluent doesn't document what idempotence covers across a failover. Our inference is that a producer session belongs to one cluster, so a batch retried across the cut can land twice. Consumers that need exactly-once results deduplicate on a business key the application owns, such as payment ID plus event type. Offsets change at failover, so they can't be the key. To test: in the pilot, produce sequence-numbered records through a planned and an unplanned failover and count duplicates per partition. The DR plan states the measured rate.
 
-### 4.3 mTLS clients: works, but not supported
+### 4.3 mTLS clients (not supported)
 
 mTLS isn't a supported client authentication method for Automatic Failover. Confluent states that clients must authenticate with OAuth or Global API keys [1]. Don't move an mTLS client onto the global URL in QA, pre-production or production, and don't plan an upper-environment design that depends on it.
 
@@ -279,7 +279,7 @@ It works technically. In a pilot, an mTLS client on the global URL authenticated
 
 The condition is authorization. The identity pool needs its role bindings on both clusters, the same as any other principal, because role bindings don't sync over the link [1]. A pool bound only on cluster A would authenticate on cluster B after failover and then be denied on every topic and group. Create the pool's bindings on both clusters when the pool is created, and check them before the failover call.
 
-Each part is documented. The combination isn't, so an incident on it has no support path. That's why it stays in development.
+Each part is documented, but the combination isn't, so an incident on it has no support path. For that reason it stays in development.
 
 What to do instead:
 
@@ -289,11 +289,11 @@ What to do instead:
 
 > **Recommendation for the platform team:** Record mTLS as working but unsupported for Automatic Failover in the DR standards, with the both-cluster role binding rule. No team plans an upper-environment rollout on it. Revisit when Confluent adds mTLS to the documented client authentication methods, and recheck the tutorial's prerequisites before each environment promotion.
 
-### 4.4 Stateful applications: the app team owns the state
+### 4.4 Stateful applications
 
 This section applies to any Cluster Linking DR, manual or automatic. A cluster link replicates topics, committed offsets and ACLs. It doesn't replicate an application's state. Kafka Streams and ksqlDB state stores, Flink statement state, and anything held in application memory stay with the application, and none of it moves with a failover. An app that needs a plan under Automatic Failover needs the same plan under manual DR.
 
-A stateless app resumes from its last synced offset and, at worst, reprocesses a few records. A stateful app (aggregations, windows, joins, deduplication) resumes on cluster B with state rebuilt from mirrored topics. Data, offsets and changelogs replicate separately and asynchronously, so after a failover the rebuilt state can sit ahead of or behind the resumed position, and aggregates can double-count or miss records. Transactions don't cross the link, so exactly-once becomes at-least-once across the switch [1]. These failures show up as wrong results, not errors.
+A stateless app resumes from its last synced offset. It reprocesses whatever it consumed after the last offset sync, and after an unplanned failover it never sees the records left unmirrored on cluster A. A stateful app (aggregations, windows, joins, deduplication) resumes on cluster B with state rebuilt from mirrored topics. Data, offsets and changelogs replicate separately and asynchronously, so after a failover the rebuilt state can sit ahead of or behind the resumed position, and aggregates can double-count or miss records. Transactions don't cross the link, so exactly-once becomes at-least-once across the switch [1]. These failures show up as wrong results, not errors.
 
 One difference is specific to Automatic Failover. Applications can't run against the passive cluster of a pair, so a second Kafka Streams or ksqlDB instance can't run warm against the mirror topics there [1]. The app is re-run and reprocesses after failover, and its state rebuild time counts toward RTO [1].
 
@@ -306,9 +306,9 @@ The platform team provides mirrored topics with the same offsets (including chan
 
 > **Recommendation for app teams:** Own the state plan for each stateful app, and treat it as a condition for any Cluster Linking DR, not only Automatic Failover. To test: in the non-production pilot, run an unplanned failover under load, time the rebuild, and compare the app's aggregates on cluster B against a known-good run over the same input. The app moves to the global URL once both pass. Until then it stays on manual DR with the same plan in progress.
 
-## 5. The pair moves through four states
+## 5. Failover states and runbook
 
-Every operation is one `POST` to `/switchover/v1/switchover-pairs/{sw}:failover` with a different body [1][3]. The call returns `202` and the pair moves to `UPDATING`, so the operation is asynchronous. A second failover while one runs returns `409` [3]. Body values are API member names, which don't change on failover: `primary` is always cluster A and `secondary` is always cluster B. The planned move looks like this:
+Every failover, restore and failback is one `POST` to `/switchover/v1/switchover-pairs/{sw}:failover` with a different body [1][3]. The call returns `202` and the pair moves to `UPDATING`, so the operation is asynchronous. A second failover while one runs returns `409` [3]. Body values are API member names, which don't change on failover: `primary` is always cluster A and `secondary` is always cluster B. The planned move looks like this:
 
 ```bash
 # Planned move to cluster B. Fields sit under "spec", and failover_type is required on every call
@@ -325,15 +325,15 @@ Read the state with `GET /switchover/v1/switchover-pairs/{sw}?environment=<pair-
 | Situation | Body | Result |
 |---|---|---|
 | **Planned move, cluster A healthy** | `failover_type: PLANNED`, `active_member: secondary` | Waits for lag and offsets to drain, then promotes cluster B. Fail back directly [1] |
-| **Cluster A down** | `failover_type: UNPLANNED`, `active_member: secondary` | Promotes cluster B at once. Unmirrored records stay on cluster A. The pair waits for restore [1][3] |
+| **Cluster A down** | `failover_type: UNPLANNED`, `active_member: secondary` | Promotes cluster B without waiting for lag to drain. Unmirrored records stay on cluster A. The pair waits for restore [1][3] |
 | **Cluster A recovered after unplanned** | `failover_type: RESTORE` | Truncates unmirrored records on cluster A and makes it a mirror again. Permanent [1] |
 | **Fail back** | `failover_type: PLANNED`, `active_member: primary` | Cluster A active again. Cluster B's topics revert to mirrors [1] |
 
 **STATE 1 · STEADY STATE**
 
-### 5.1 Cluster A takes writes, cluster B mirrors everything
+### 5.1 Steady state
 
-The global URL resolves to cluster A, which is active. The link copies every topic, consumer offset and ACL to cluster B, which holds read-only mirror topics. Mirror lag is the number that matters here, because it's the data that stays behind on cluster A at an unplanned failover [1][5]. New topics take up to five minutes to reach cluster B, because auto-create runs about every five minutes [1]. A topic created shortly before an outage may have no mirror at all.
+The global URL resolves to cluster A, which is active. The link copies every topic, consumer offset and ACL to cluster B, which holds read-only mirror topics. Mirror lag is the number that matters here, because it's the data that stays behind on cluster A at an unplanned failover [1][5]. A new topic typically takes about five minutes to reach cluster B, because auto-create runs about every five minutes [1]. A topic created shortly before an outage may have no mirror at all.
 
 ![Figure 2](cc-automatic-failover-privatelink-reference-architecture-figures/state1.png)
 
@@ -343,15 +343,15 @@ Read per-partition lag on cluster B with `GET /kafka/v3/clusters/{lkc}/links/dr-
 
 **STATE 2 · PLANNED FAILOVER**
 
-### 5.2 A planned move loses nothing and fails back directly
+### 5.2 Planned failover
 
-The call waits for lag and offsets to drain, promotes cluster B and reverses the link [1]. The global URL then resolves to cluster B, and clients rebootstrap to it.
+The call waits for lag and offsets to drain, promotes cluster B and reverses the link [1]. Confluent describes this as the lower-risk path, one that should not involve data loss [1]. The global URL then resolves to cluster B, and clients rebootstrap to it.
 
 ![Figure 3](cc-automatic-failover-privatelink-reference-architecture-figures/state2.png)
 
-*Figure 3. After a planned failover, cluster B is active, the link runs from B to A, and no data is lost.*
+*Figure 3. After a planned failover, cluster B is active, the link runs from B to A. The planned path waits for lag to drain and is designed not to lose data.*
 
-1. Confirm the pair is in `READY_TO_FAILOVER` and every client network passed the section 6 checks against both regions.
+1. Confirm the pair is in `READY_TO_FAILOVER` and every client network passed the section 6 checks against both regions. Wait at least one full consumer offset sync interval after the last committed offset before the call. The tutorial says this prevents duplicate processing [1].
 2. Call failover with `failover_type: PLANNED` and `active_member: secondary`.
 3. Poll `status.phase` until it's `READY_TO_FAILOVER` and `spec.active_member` is `secondary`.
 4. Check that producers and consumers resumed on cluster B and that consumer lag is falling.
@@ -362,13 +362,13 @@ Rollback is a second planned call with `active_member: primary`.
 
 **STATE 3 · UNPLANNED FAILOVER**
 
-### 5.3 Cluster A is lost, and its unmirrored records stay behind on it
+### 5.3 Unplanned failover
 
-The call promotes cluster B at once and leaves the pair waiting for restore [1][3]. Any record not mirrored at the moment of the outage isn't on cluster B [1].
+The call promotes cluster B without waiting for lag to drain, and leaves the pair waiting for restore [1][3]. Any record not mirrored at the moment of the outage isn't on cluster B [1].
 
 ![Figure 4](cc-automatic-failover-privatelink-reference-architecture-figures/state3.png)
 
-*Figure 4. After an unplanned failover, cluster B takes writes at once, and records not yet mirrored stay behind on cluster A.*
+*Figure 4. After an unplanned failover, cluster B takes writes without waiting for lag to drain, and records not yet mirrored stay behind on cluster A.*
 
 **During the outage**
 
@@ -377,19 +377,19 @@ The call promotes cluster B at once and leaves the pair waiting for restore [1][
 3. Take the per-partition `last_source_fetch_offset` values stored in steady state (section 5.1). They mark where cluster A's unmirrored records start, to within the capture interval.
 4. Ask Confluent Support to allow-list the recovery consumers to read cluster A. The tutorial documents the allow-list, not the channel, severity or turnaround [1]. Agree that path before go-live (section 7.9).
 
-Confluent publishes no RPO, RTO or SLA. For planning, use the parts the docs do describe. The RPO is the mirror lag at the outage (MaxLag), plus any topic created in the five minutes before it. Clients add their own time. A consumer group detects the change through its rebalance heartbeat, and a producer waits for `metadata.recovery.rebootstrap.trigger.ms`, which defaults to five minutes [1]. Section 4.2 sets that value to 30 seconds. For the data side of an unplanned failover, the tutorial gives only an order of magnitude, about 50 seconds plus one second per topic, so roughly 9 minutes for 500 topics [1]. That sizes the runbook. It isn't a commitment. The pilot measures both RTO and RPO (section 7.8). Until then, don't tier an application on a recovery time.
+Confluent describes the RPO and RTO as low, but publishes no figures and no SLA for either [1]. For planning, build an estimate from the parts the docs do describe. Our working estimate of RPO is the mirror lag at the moment of the outage (MaxLag), plus any topic created in roughly the five minutes before it. That number moves: lag rises with producer throughput and link load, so the RPO at the time of a real outage can be well above the steady-state figure. Clients add their own time. A consumer group detects the change through its rebalance heartbeat, typically within about a minute according to the tutorial [1], and a producer waits for `metadata.recovery.rebootstrap.trigger.ms`, which defaults to five minutes [1]. Section 4.2 sets that value to 30 seconds. For the data side of an unplanned failover, the tutorial gives only an order of magnitude, about 50 seconds plus one second per topic, so roughly 9 minutes for 500 topics [1]. That sizes the runbook. It isn't a commitment, and it covers only the failover call. End-to-end RTO also includes the time to detect the outage and decide to fail over, client rebootstrap and DNS caching, the Schema Registry steps in section 7.7, and state rebuild for stateful apps (section 4.4). The pilot measures both RTO and RPO (section 7.8), but a non-production result shows what the design achieved under pilot conditions, not what production will achieve. Until then, don't tier an application on a recovery time.
 
 The planned path has no published drain estimate. Its duration depends on how long consumer lag takes to drain and on the number of consumer groups [1]. The 15-minute threshold in 5.2 is a placeholder until the pilot measures it.
 
 **STATE 4 · RECOVER, RESTORE, FAIL BACK**
 
-### 5.4 Recover the lagged records from cluster A before RESTORE
+### 5.4 Recovery, restore and failback
 
 RESTORE makes cluster A a mirror again by truncating every record it holds that cluster B doesn't [1]. The tutorial's restore section says to recover the lagged data first, and to check that the restore won't truncate into tiered storage [1]. Both steps need consumers on cluster A, which is passive, so both need the Support allow-list.
 
-This section is the only place this paper describes the recovery method. The last-source-fetch offset is the recovery starting point. The tutorial's restore section points to the manual DR recovery steps, which use the failover offsets from `mirror_lags` [1][5]. The tutorial doesn't describe a separate method for Automatic Failover, and the steady-state capture is our addition. The access method isn't documented in more detail: the tutorial doesn't say how long the allow-list lasts, what closes it, or whether principals can be approved in advance (gate 5 in section 7.9).
+The last-source-fetch offset is the recovery starting point. The tutorial's restore section points to the manual DR recovery steps, which use the failover offsets from `mirror_lags` [1][5]. The tutorial doesn't describe a separate method for Automatic Failover, and the steady-state capture is our addition. The access method isn't documented in more detail: the tutorial doesn't say how long the allow-list lasts, what closes it, or whether principals can be approved in advance (gate 5 in section 7.9).
 
-Plan the incident as if the allow-list has no fixed turnaround. The pair stays on cluster B, and stateless apps keep running there. Our rule covers the gap: RESTORE doesn't run until the recovery owner has signed off that every partition is recovered, replayed or written off. If the allow-list closes first, don't run RESTORE. The unmirrored records stay on cluster A until access returns. How long the pair can wait in `READY_TO_RESTORE` isn't documented, so test it in the pilot.
+Plan the incident as if the allow-list has no fixed turnaround. The pair stays on cluster B, and stateless apps keep running there. Our rule for this gap: RESTORE doesn't run until the recovery owner has signed off that every partition is recovered, replayed or written off. If the allow-list closes first, don't run RESTORE. The unmirrored records stay on cluster A until access returns. How long the pair can wait in `READY_TO_RESTORE` isn't documented, so test it in the pilot.
 
 ![Figure 5](cc-automatic-failover-privatelink-reference-architecture-figures/state4.png)
 
@@ -460,7 +460,7 @@ The admin host needs internet access to `api.confluent.cloud`, and a private pat
 
 ### 7.1 Phase 0: admin credential
 
-The tutorial's REST path needs a Cloud API key with the Cloud Resource Management or Global scope, on a service account with `OrganizationAdmin` or `EnvironmentAdmin` [1]. The OpenAPI spec lists Cloud API key, Global API key and STS token as accepted schemes for `:failover` [15]. The tutorial names only the Cloud API key form. Get written confirmation from the Confluent product team on which key types can fail over and the minimum role before the section 7.9 gates. Until then, use a Cloud API key on a service account with an `EnvironmentAdmin` binding on the pair's environment. Rotate it every 90 days (our policy). Keep it in the vault, and let only the on-call platform engineer and incident automation hold it.
+The tutorial's REST path needs a Cloud API key with the Cloud Resource Management or Global scope, on a service account with `OrganizationAdmin` or `EnvironmentAdmin` [1]. The OpenAPI spec lists Cloud API key, Global API key and STS token as accepted schemes for `:failover` [15]. The tutorial names only the Cloud API key form, and states that the Limited Availability pair and failover API doesn't support OAuth [1], so don't plan on STS tokens for these calls. Get written confirmation from the Confluent product team on which key types can fail over and the minimum role before the section 7.9 gates. Until then, use a Cloud API key on a service account with an `EnvironmentAdmin` binding on the pair's environment. Rotate it every 90 days (our policy). Keep it in the vault, and let only the on-call platform engineer and incident automation hold it.
 
 Done when the key lists environments through `GET /org/v2/environments`.
 
@@ -590,7 +590,7 @@ Automatic Failover doesn't manage Schema Registry [1]. Schema Linking runs as it
 
 1. Owner: schema platform. Pause the exporter that copies A to B: `confluent schema-registry exporter pause <name>`, or `PUT /exporters/{name}/pause`.
 2. Owner: schema platform. Set registry A to `IMPORT` with the Terraform resource `confluent_schema_registry_cluster_mode`. Use the Terraform resource, not a manual change, so the mode stays in state.
-3. Owner: schema platform. Create an exporter from registry B to registry A. Use the exporter configuration in [12], with a service-account key for registry A.
+3. Owner: schema platform. Create an exporter from registry B to registry A. Use the exporter configuration from the Schema Linking documentation (section 12) [12], with a service-account key for registry A.
 4. Owner: schema platform. Wait until the B-to-A exporter reports `RUNNING` and every schema registered during the outage appears on A. Check with `confluent schema-registry exporter status describe <name>`.
 5. Owner: schema platform, with the incident commander. Set registry B to `READWRITE`.
 
@@ -617,7 +617,7 @@ The pilot also settles what the documentation leaves open. Record each result in
 - Whether a link next to the pair, between two clusters outside it, leaves the pair in `READY_TO_FAILOVER` (section 3.4).
 - How long the Support allow-list request takes on the non-production pair (section 5.4).
 
-Done when both failover types complete, consumers show no gaps after the planned failover, the pair returns to `READY_TO_FAILOVER` with the primary active, and the measured RTO and RPO are written into the DR plan.
+Done when both failover types complete, consumers show no gaps after the planned failover, the pair returns to `READY_TO_FAILOVER` with the primary active, and the measured RTO and RPO are written into the DR plan as pilot measurements, not production commitments.
 
 ### 7.9 Phase 7: production cutover gates
 

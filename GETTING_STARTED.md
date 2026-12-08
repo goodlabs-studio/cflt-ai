@@ -132,18 +132,24 @@ Start `claude` in the repo root. `/ask` answers a question or a pasted config ag
 Read `WRITING.md` before writing anything. A document starts as one `.md` file in the senior-architect voice. Build Word output from the reviewed `.md`, never by hand:
 
 ```bash
-python3 tools/md2docx/md2docx.py outputs/runbooks/<name>.md
-for f in outputs/runbooks/*.md; do python3 tools/md2docx/md2docx.py "$f"; done   # rebuild all
+python3 tools/md2docx/md2docx.py outputs/runbooks/<topic>/<name>.md
+for f in outputs/runbooks/*/*.md; do python3 tools/md2docx/md2docx.py "$f"; done   # rebuild all (Confluent brand)
+```
+
+The converter brands documents as Confluent Professional Services by default. Add `--brand goodlabs` when GoodLabs Studio issues the document, and keep it on every rebuild of a document that was first issued as GoodLabs.
+
+```bash
+python3 tools/md2docx/md2docx.py outputs/runbooks/<topic>/<name>.md --brand goodlabs   # GoodLabs-issued doc
 ```
 
 `.docx` files under `outputs/` are gitignored. A fresh clone has none until you run the converter. Edit the `.md`, then convert again, so the two never drift.
 
 ### 4.3 Runbooks and engagement folders
 
-`outputs/runbooks/` is the source of truth for general runbooks, and every runbook there stays universally applicable. Engagement folders (`~/GoodLabs/<Client>/`) reach a runbook through a symlink, so one edit shows up everywhere:
+`outputs/runbooks/` is the source of truth for general runbooks, and every runbook there stays universally applicable. Each runbook sits in a topic folder (`outputs/runbooks/<topic>/`) with its figures and companion files, and reference docs follow the same layout under `outputs/referencedocs/<topic>/`. Engagement folders (`~/GoodLabs/<Client>/`) reach a runbook through a symlink, so one edit shows up everywhere:
 
 ```bash
-ln -s "$PWD/outputs/runbooks/<name>.md" ~/GoodLabs/<Client>/<name>.md
+bin/client-link link outputs/runbooks/<topic>/<name>.md "<Client>"   # symlinks the .md and its figures folder
 ```
 
 An edit made through that symlink lands in this repo, and the guards check it. Client-specific detail (hostnames, environment names, decisions specific to one client) goes in a separate real file in the engagement folder, never through the symlink.

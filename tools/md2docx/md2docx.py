@@ -279,7 +279,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("markdown", type=Path)
     ap.add_argument("-o", "--output", type=Path, help="default: same name, .docx")
-    ap.add_argument("--brand", choices=sorted(BRANDS), default="goodlabs")
+    ap.add_argument("--brand", choices=sorted(BRANDS), default="ibm",
+                    help="issuing brand (default ibm: Confluent Professional Services; goodlabs only when asked)")
     ap.add_argument("--doc-type", help='header label, e.g. "DR Runbook" (default: from the title)')
     ap.add_argument("--short-title", help="footer text (default: the title up to its first colon)")
     ap.add_argument("--strip-citations", action="store_true",

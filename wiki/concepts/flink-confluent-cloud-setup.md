@@ -74,7 +74,7 @@ A user (or service account) needs **permissions on both planes** to run a statem
 
 > **Revalidation note (2026-09-10):** the previous version credited `FlinkDeveloper` with UDF-artifact management. The Flink RBAC overview attributes that specifically to **`FlinkFunctionDeveloper`** and describes `FlinkDeveloper` as statements + workspaces only. Corrected above. If you need the per-permission breakdown, the `predefined-rbac-roles` page is authoritative and was not re-read this pass.
 
-**Least-privilege split for UDF release pipelines.** Because artifact management and statement management are separate roles, a CI pipeline should use two identities: `FlinkFunctionDeveloper` for the artifact-upload job (cannot touch running statements) and `FlinkDeveloper` bound at **compute-pool scope** for the function-registration and statement-migration job. `EnvironmentAdmin` is not required for either. See §7 and `outputs/runbooks/cc-flink-udf-release-runbook.md`.
+**Least-privilege split for UDF release pipelines.** Because artifact management and statement management are separate roles, a CI pipeline should use two identities: `FlinkFunctionDeveloper` for the artifact-upload job (cannot touch running statements) and `FlinkDeveloper` bound at **compute-pool scope** for the function-registration and statement-migration job. `EnvironmentAdmin` is not required for either. See §7 and `outputs/runbooks/cc-flink-udf-release/cc-flink-udf-release-runbook.md`.
 
 #### Data plane (Kafka + Schema Registry roles — what the statement can touch)
 
@@ -209,7 +209,7 @@ This is the opposite of the intuitive check. Before dropping a function or delet
 
 **Recovery** for a statement pinned to a deleted artifact: `terraform apply -replace=` forces recompilation against the current function definition. Outside Terraform, drop and recreate the statement. The Terraform symptom is not a clean error — the apply hangs on `Still modifying...` and eventually fails with context-deadline-exceeded.
 
-**Rollout order** — either Confluent's documented same-name procedure (upload new artifact → drop and recreate function under the same name → recreate dependent statements → delete old artifact), or the versioned-name variant (`fraud_score_v2` alongside `fraud_score`) which keeps v1 resolvable throughout and so protects stopped statements during the migration window. The versioned variant is the same shape as the manual query-evolution strategy below, applied to functions. Full procedure: `outputs/runbooks/cc-flink-udf-release-runbook.md`.
+**Rollout order** — either Confluent's documented same-name procedure (upload new artifact → drop and recreate function under the same name → recreate dependent statements → delete old artifact), or the versioned-name variant (`fraud_score_v2` alongside `fraud_score`) which keeps v1 resolvable throughout and so protects stopped statements during the migration window. The versioned variant is the same shape as the manual query-evolution strategy below, applied to functions. Full procedure: `outputs/runbooks/cc-flink-udf-release/cc-flink-udf-release-runbook.md`.
 
 #### Query evolution — materialized tables (preferred)
 

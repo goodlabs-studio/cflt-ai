@@ -31,7 +31,7 @@ serving as a long-retention (7-year OFAC/AML) compliance archive.
 ## 0. Prerequisites
 
 - **Self-managed Connect cluster** (managed connectors can't take custom SMT JARs or
-  arbitrary converter choices — see [Connect deployment models](../../wiki/concepts/kafka-connect-deployment-models.md)).
+  arbitrary converter choices — see [Connect deployment models](../../../wiki/concepts/kafka-connect-deployment-models.md)).
 - **Every topic in scope carries a registered schema** — Avro natively, JSON via JSON
   Schema. There is **no schemaless-JSON path**: `ParquetFormat` requires a Connect
   `Schema`, and the plain `JsonConverter` (schemaless) throws `NullPointerException` /
@@ -147,7 +147,7 @@ read data written by *every* historical schema. That is guaranteed by transitivi
 Set it per subject: `confluent schema-registry compatibility update --level BACKWARD_TRANSITIVE --subject <topic>-value`.
 (Canon: BACKWARD default, escalate to FULL for shared contracts, **_TRANSITIVE for
 long-lived/widely-shared** — an archive is exactly that. See
-[Schema Registry Best Practices](../../wiki/concepts/schema-registry-best-practices.md).)
+[Schema Registry Best Practices](../../../wiki/concepts/schema-registry-best-practices.md).)
 
 - **No forward-only evolution.** FORWARD alone (old reader reads new data) does not
   guarantee a new reader reads old data — wrong direction for an archive. Correct.
@@ -183,7 +183,7 @@ compliance archive, an **unreconciled DLQ is a silent gap in the system of recor
 **Decide explicitly:**
 - **`errors.tolerance=all` + mandatory DLQ reconciliation** (this runbook's default):
   every DLQ record must be triaged and replayed or formally written off. Alert on DLQ
-  ingress rate > 0. See [Dead Letter Queue Design](../../wiki/patterns/dead-letter-queue-design.md).
+  ingress rate > 0. See [Dead Letter Queue Design](../../../wiki/patterns/dead-letter-queue-design.md).
 - **`errors.tolerance=none`** — fail the task loudly on the first bad record. Appropriate
   for the strictest archives where a gap is unacceptable and a paused connector is
   preferable to silent loss. Trade-off: one poison record halts the pipeline.
@@ -204,7 +204,7 @@ a dedicated replay topic) so it lands in the archive.
 The source design routes with `topics.regex = .*\.avro\..*` / `.*\.json\..*`, which
 assumes a serialization-format token in the topic name. **Canon topic naming is
 `{domain}.{application}.{version}.{entity}` — no format segment** (see
-[Topic Naming](../../wiki/patterns/topic-naming.md)). Encoding `.avro.`/`.json.`:
+[Topic Naming](../../../wiki/patterns/topic-naming.md)). Encoding `.avro.`/`.json.`:
 - breaks **prefix-RBAC** (`payments.fraud.*` no longer groups a domain), and
 - fossilizes the wire format into the topic identity, so migrating a topic Avro→JSON (or
   the reverse) requires renaming the topic.
@@ -264,5 +264,5 @@ forbids.
 *Validated 2026-07-17 against `confluent-docs` (Azure Data Lake Storage Gen2 Sink connector
 overview/config, ParquetFormat converter requirements, schema-evolution compatibility) and local
 canon. Connector property names follow the ADLS Gen2 Sink; verify against your deployed connector
-version before applying. Managed-service complement: [Archival Storage for Long-Retention Topics](../../wiki/patterns/archival-storage-long-retention-topics.md).
+version before applying. Managed-service complement: [Archival Storage for Long-Retention Topics](../../../wiki/patterns/archival-storage-long-retention-topics.md).
 Forward path: `adls-archive-flink-tableflow-migration-runbook.md`.*

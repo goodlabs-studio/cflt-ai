@@ -144,7 +144,7 @@ kafka-leader-election --bootstrap-server <BS> \
 - **This script does not itself set `confluent.placement.constraints`.** If a topic's
   replica list includes brokers meant to act as *observers*, the topic must already
   carry a matching `confluent.placement.constraints` (or get one via `kafka-configs
-  --alter --replica-placement`) — see [YAML-Driven Topic & RBAC Admin Tooling](../../wiki/patterns/yaml-topic-rbac-admin-tool.md)
+  --alter --replica-placement`) — see [YAML-Driven Topic & RBAC Admin Tooling](../../../wiki/patterns/yaml-topic-rbac-admin-tool.md)
   for how that's set on topic creation. Without it, a broker listed under an `observer`
   directive is just a normal sync replica as far as Kafka is concerned.
 - **Rack IDs and broker IDs come from you, not from cluster discovery.** The script
@@ -159,5 +159,5 @@ kafka-leader-election --bootstrap-server <BS> \
 ## Related
 
 - [MRC Expand — Non-Stretched Topic to Multi-Region Clusters](mrc-expand-runbook.md) — the initial expansion step for topics that aren't stretched across racks yet; this runbook handles ongoing leader-rack drift correction once they are
-- [YAML-Driven Topic & RBAC Admin Tooling](../../wiki/patterns/yaml-topic-rbac-admin-tool.md) — sets `confluent.placement.constraints` at topic-creation time; this runbook handles the reassignment step for topics that already exist
-- [DR — Multi-Region Cluster](../../wiki/patterns/dr-multi-region-cluster.md) — the target topology
+- [YAML-Driven Topic & RBAC Admin Tooling](../../../wiki/patterns/yaml-topic-rbac-admin-tool.md) — sets `confluent.placement.constraints` at topic-creation time; this runbook handles the reassignment step for topics that already exist
+- [DR — Multi-Region Cluster](../../../wiki/patterns/dr-multi-region-cluster.md) — the target topology

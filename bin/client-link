@@ -7,6 +7,11 @@
 #   bin/client-link link <repo-dir>/<doc>.md <client> [<client> ...]
 #       Symlink an existing repo doc (and its figures dir) into one or more client folders.
 #
+# Runbooks and reference docs live one topic folder deep: outputs/runbooks/<topic>/ and
+# outputs/referencedocs/<topic>/, with <doc>-figures/ beside the .md (e.g.
+# outputs/runbooks/cc-automatic-failover/). Both commands refuse a file placed directly
+# in outputs/runbooks/ or outputs/referencedocs/.
+#
 # <client> is a folder name under the GoodLabs root (e.g. "Acme Bank"), optionally with a
 # subfolder ("Acme Bank/dr"). Word documents are never linked: run md2docx on the symlinked
 # .md and the .docx is written as a real file in the client folder.
@@ -45,6 +50,15 @@ link_one() {
   echo "linked  $dst -> $src"
 }
 
+# Runbooks and reference docs must sit in a topic folder, never loose in the top-level dir.
+refdoc_check() {  # refdoc_check <dir that will hold the .md>
+  case "${1%/}" in
+    "$REPO/outputs/runbooks"|"$REPO/outputs/referencedocs")
+      die "docs go in a topic folder: ${1#"$REPO"/}/<topic>/ (e.g. ${1#"$REPO"/}/cc-automatic-failover)" ;;
+  esac
+  return 0
+}
+
 link_doc() {  # link_doc <repo md> <client>...
   local md="$1"; shift
   local figs="${md%.md}-figures"
@@ -52,7 +66,7 @@ link_doc() {  # link_doc <repo md> <client>...
     local dir="$ROOT/$client"
     [ -d "$dir" ] || die "no client folder: $dir"
     link_one "$md" "$dir"
-    [ -d "$figs" ] && link_one "$figs" "$dir"
+    if [ -d "$figs" ]; then link_one "$figs" "$dir"; fi
   done
 }
 
@@ -63,6 +77,7 @@ case "$cmd" in
     md="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; shift
     [ -f "$md" ] && [ ! -L "$md" ] || die "$md is not a regular file"
     case "$md" in "$REPO"/*) ;; *) die "$md is not inside $REPO" ;; esac
+    refdoc_check "$(dirname "$md")"
     audit "$md"
     link_doc "$md" "$@"
     ;;
@@ -72,6 +87,7 @@ case "$cmd" in
     [ -f "$src" ] && [ ! -L "$src" ] || die "$src is not a regular file (already linked?)"
     case "$repodir" in /*) ;; *) repodir="$REPO/$repodir" ;; esac
     case "$repodir" in "$REPO"/*) ;; *) die "$repodir is not inside $REPO" ;; esac
+    refdoc_check "$repodir"
     audit "$src"
     mkdir -p "$repodir"
     dst="$repodir/$(basename "$src")"
@@ -84,7 +100,7 @@ case "$cmd" in
     link_doc "$dst" "${client_dir#"$ROOT"/}" "$@"
     ;;
   *)
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac

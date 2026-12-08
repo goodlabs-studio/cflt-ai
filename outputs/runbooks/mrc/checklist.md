@@ -44,5 +44,5 @@ hide.
 
 ## Related
 
-- [DR — Multi-Region Cluster](../../wiki/patterns/dr-multi-region-cluster.md)
-- [CP → MRC Live Migration Rehearsal Rig](../../wiki/patterns/cp-mrc-migration-rehearsal-rig.md)
+- [DR — Multi-Region Cluster](../../../wiki/patterns/dr-multi-region-cluster.md)
+- [CP → MRC Live Migration Rehearsal Rig](../../../wiki/patterns/cp-mrc-migration-rehearsal-rig.md)

@@ -47,13 +47,13 @@ files["state1"]=state("STEADY STATE","Clients write to cluster A. Cluster B mirr
   box(*CA,"blue","Cluster A","ACTIVE","b-blue","Region A","topics: read/write<br>pair phase: READY_TO_FAILOVER"),
   box(*CB,"green","Cluster B","MIRROR","b-green","Region B","mirror topics: read-only<br>offsets and ACLs synced"),
   ('<line x1="784" y1="515" x2="1134" y2="515" stroke="#1E9E5A" stroke-width="3" marker-end="url(#ag)"/>', lbl(850,478,220,"dr-link mirrors A to B","#1E9E5A")), pl_a)
-files["state2"]=state("PLANNED FAILOVER","No data loss. Clients rebootstrap to B. Fail back with another planned call.","B","private zone: region B endpoint IPs",
+files["state2"]=state("PLANNED FAILOVER","Waits for lag to drain, so it is designed not to lose data. Clients rebootstrap to B. Fail back with another planned call.","B","private zone: region B endpoint IPs",
   box(*CA,"green","Cluster A","MIRROR","b-green","Region A","topics revert to mirrors<br>lag drained to zero first"),
   box(*CB,"blue","Cluster B","ACTIVE","b-blue","Region B","mirror topics promoted<br>failover_type: PLANNED"),
   ('<line x1="1134" y1="515" x2="784" y2="515" stroke="#1E9E5A" stroke-width="3" marker-end="url(#ag)"/>', lbl(850,478,220,"link reversed: B to A","#1E9E5A")), pl_b)
 a3=box(*CA,"gray","Cluster A","UNREACHABLE","b-gray","Region A","region outage")+'<div class="risk" style="left:110px;top:560px;width:640px">Unmirrored records: the lag at failure</div>'
-files["state3"]=state("UNPLANNED FAILOVER","Cluster B takes writes at once. Records not yet mirrored stay behind on A.","B","private zone: region B endpoint IPs",
-  a3, box(*CB,"blue","Cluster B","ACTIVE","b-blue","Region B","mirror topics promoted at once<br>failover_type: UNPLANNED<br>pair phase: READY_TO_RESTORE"),
+files["state3"]=state("UNPLANNED FAILOVER","Cluster B takes writes without waiting for lag to drain. Records not yet mirrored stay behind on A.","B","private zone: region B endpoint IPs",
+  a3, box(*CB,"blue","Cluster B","ACTIVE","b-blue","Region B","mirror topics promoted, lag not drained<br>failover_type: UNPLANNED<br>pair phase: READY_TO_RESTORE"),
   ('<line x1="784" y1="515" x2="1134" y2="515" stroke="#9AA3B2" stroke-width="2" stroke-dasharray="8 6" marker-end="url(#ax)"/>', lbl(890,478,140,"link stopped","#9AA3B2")),
   ('<line x1="430" y1="237" x2="430" y2="374" stroke="#9AA3B2" stroke-width="2" stroke-dasharray="8 6" marker-end="url(#ax)"/>', lbl(370,298,120,"no route","#9AA3B2"))+pl_b if False else
   ('<line x1="430" y1="237" x2="430" y2="374" stroke="#9AA3B2" stroke-width="2" stroke-dasharray="8 6" marker-end="url(#ax)"/>'+pl_b[0], lbl(370,298,120,"no route","#9AA3B2")+pl_b[1]))
@@ -67,7 +67,7 @@ panels=[("1. RECOVER","Copy unmirrored records off A first.",
    box(690,85,540,175,"green","Cluster A","MIRROR","b-green","Becomes a mirror again","unmirrored records truncated<br>permanent"),
    box(690,400,540,175,"blue","Cluster B","ACTIVE","b-blue","Active","failover_type: RESTORE"),
    (960,394,960,262,"#1E9E5A","ag","link mirrors B to A",False)),
-  ("3. FAIL BACK","Planned, so no data loss on the way back.",
+  ("3. FAIL BACK","Planned, so designed not to lose data.",
    box(1320,85,540,175,"blue","Cluster A","ACTIVE","b-blue","Active again","failover_type: PLANNED<br>active_member: primary"),
    box(1320,400,540,175,"green","Cluster B","MIRROR","b-green","Mirror again","topics revert to mirrors"),
    (1590,262,1590,394,"#1E9E5A","ag","link mirrors A to B",False))]

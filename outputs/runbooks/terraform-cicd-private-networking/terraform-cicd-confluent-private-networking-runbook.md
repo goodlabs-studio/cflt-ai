@@ -18,7 +18,7 @@ landing zone** through it.
 > `confluent_kafka_acl`, `confluent_schema`, `confluent_flink_statement`) hit the cluster's
 > **private** `rest_endpoint`/SR endpoint — unreachable from a GitHub-hosted runner. They
 > must run on a **self-hosted runner inside the VPC**, and the code must be **split by plane**.
-> See the [companion pattern](../../wiki/patterns/terraform-cicd-confluent-private-networking.md).
+> See the [companion pattern](../../../wiki/patterns/terraform-cicd-confluent-private-networking.md).
 
 ---
 
@@ -31,7 +31,7 @@ landing zone** through it.
     `confluent_private_link_access`. PL endpoints are **per-AZ (≤10/gateway)** — the ARC node
     pool must span the AZs that have an endpoint. The endpoint's **security group must allow
     `tcp/443` inbound from the runner CIDR** — the most common cause of a private-IP-resolves-
-    but-times-out failure (§7). See [Private Networking](../../wiki/concepts/confluent-cloud-private-networking.md).
+    but-times-out failure (§7). See [Private Networking](../../../wiki/concepts/confluent-cloud-private-networking.md).
 - A **VPC (or peered CI subnet)** with the private path to Confluent Cloud — the same one
   the CDC agents use.
 - **EKS cluster** (or ASG host pool) in that VPC to run **Actions Runner Controller (ARC)**.

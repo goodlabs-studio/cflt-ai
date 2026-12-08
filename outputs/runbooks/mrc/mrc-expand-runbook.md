@@ -169,5 +169,5 @@ pending.
 
 - [MRC Leader-Rack Rebalance](mrc-leader-rebalance-runbook.md) — the follow-on tool for
   topics that are already stretched but need leader-rack pinning
-- [YAML-Driven Topic & RBAC Admin Tooling](../../wiki/patterns/yaml-topic-rbac-admin-tool.md)
-- [DR — Multi-Region Cluster](../../wiki/patterns/dr-multi-region-cluster.md) — the target topology
+- [YAML-Driven Topic & RBAC Admin Tooling](../../../wiki/patterns/yaml-topic-rbac-admin-tool.md)
+- [DR — Multi-Region Cluster](../../../wiki/patterns/dr-multi-region-cluster.md) — the target topology

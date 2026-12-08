@@ -6,7 +6,7 @@ Converts a Markdown document written to `WRITING.md` §4 into a Word document la
 brew install pandoc        # once
 python3 tools/md2docx/md2docx.py path/to/doc.md                      # writes path/to/doc.docx
 python3 tools/md2docx/md2docx.py doc.md --doc-type "DR Runbook"      # header label
-python3 tools/md2docx/md2docx.py doc.md --brand ibm                  # Confluent (an IBM Company) logo + IBM Confluent header text
+python3 tools/md2docx/md2docx.py doc.md --brand goodlabs             # GoodLabs Studio mark + header text (opt-in; the default is --brand ibm)
 python3 tools/md2docx/md2docx.py doc.md --brand none -o doc-unbranded.docx  # unbranded: header is the doc type only, no logo
 python3 tools/md2docx/md2docx.py doc.md --brand goodlabs+ibm -o doc-cobranded.docx  # GoodLabs mark + Confluent (an IBM Company) logo
 python3 tools/md2docx/md2docx.py doc.md --short-title "DR runbook"   # footer text
@@ -16,6 +16,8 @@ python3 tools/md2docx/md2docx.py doc.md --brand ibm --cover "One-Click DR Refere
   # cover page (brand logo, title, subtitle, accent rule, topic line, "Prepared by <brand org>", author, date)
   # and a table of contents on page 2; the body's metadata line moves to the cover, the footer adds "of N"
 ```
+
+The issuing brand defaults to `ibm` (Confluent (an IBM Company) logo, "IBM Confluent" header text, "Confluent Professional Services" on the cover). Pass `--brand goodlabs` only for GoodLabs-issued documents, including every rebuild of a document already issued as GoodLabs.
 
 The header label comes from the title by default ("runbook" gives "Runbook"). The footer text is the title up to its first colon.
 

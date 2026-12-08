@@ -25,7 +25,7 @@ of the Azure Blob Storage Source connector.
 
 > **This is always self-managed Connect.** A managed Confluent Cloud connector can't run against
 > your own AKS cluster; run distributed Connect workers on AKS with the plugin installed on every
-> worker. See [Connect Deployment Models](../../wiki/patterns/connect-deployment-models.md).
+> worker. See [Connect Deployment Models](../../../wiki/patterns/connect-deployment-models.md).
 
 ---
 

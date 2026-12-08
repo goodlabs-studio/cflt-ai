@@ -133,6 +133,6 @@ inbound port, at the cost of one IAM role attachment.
 
 ## Related
 
-- [wiki/patterns/kcp-msk-migration-bastion-host.md](../../wiki/patterns/kcp-msk-migration-bastion-host.md):
+- [wiki/patterns/kcp-msk-migration-bastion-host.md](../../../wiki/patterns/kcp-msk-migration-bastion-host.md):
   full KCP bastion-host pattern, IAM policy tiers, and the broader MSK migration pipeline this
   bastion feeds into when used for migration rather than standalone access

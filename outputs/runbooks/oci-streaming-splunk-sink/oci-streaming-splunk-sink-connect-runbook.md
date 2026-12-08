@@ -17,7 +17,7 @@ sinks them to Splunk via HTTP Event Collector (HEC). No intermediate Confluent c
 > **Delivery reality (read first).** This pipeline is **at-least-once** end to end. OCI
 > Streaming offers no Kafka transactions/EOS; Splunk HEC is at-least-once. Completeness is
 > achieved by **dedup on the OCI event OCID**, not by exactly-once. Do not promise EOS.
-> See the [companion pattern](../../wiki/patterns/oci-audit-events-to-splunk.md).
+> See the [companion pattern](../../../wiki/patterns/oci-audit-events-to-splunk.md).
 
 > **Why self-managed.** The fully-managed Confluent Cloud Splunk sink can only read a
 > Confluent Cloud cluster — it cannot point at an external OCI bootstrap. Direct OCI→Splunk
@@ -147,7 +147,7 @@ Notes (all MCP-validated against the Splunk Sink Connector docs):
   `splunk.indexes`/`splunk.sources`/`splunk.sourcetypes` properties are ignored and events
   use the HEC token's default index/sourcetype.
 - **DLQ context headers** (`__connect.errors.*`) carry topic/partition/offset + exception
-  detail. See [Dead Letter Queue Design](../../wiki/patterns/dead-letter-queue-design.md).
+  detail. See [Dead Letter Queue Design](../../../wiki/patterns/dead-letter-queue-design.md).
 
 ---
 
@@ -222,5 +222,5 @@ need one of: Flink normalization / Splunk CIM mapping / PII redaction, Schema Re
 governance on the audit stream, fan-out to more than just Splunk, or mTLS + RBAC + Confluent
 audit logs as the security boundary. In those cases, bridge OCI Streaming → Confluent with
 MirrorMaker 2 / self-managed Connect first, then sink — see the
-[companion pattern](../../wiki/patterns/oci-audit-events-to-splunk.md). Otherwise the
+[companion pattern](../../../wiki/patterns/oci-audit-events-to-splunk.md). Otherwise the
 Confluent hop is redundant infrastructure.

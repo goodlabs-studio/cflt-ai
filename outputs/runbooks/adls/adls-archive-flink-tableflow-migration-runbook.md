@@ -35,7 +35,7 @@ Catalog. If **Databricks is the primary consumer**, **Tableflow→Delta** is mor
 (Databricks reads Delta directly; Iceberg is read via Unity Catalog / UniForm). If the
 reader set is heterogeneous (Trino, Spark, Synapse, Flink), Iceberg is the broader-compat
 choice. Decide by consumer, not by default. See
-[Tableflow: Iceberg & Delta](../../wiki/concepts/tableflow-iceberg-delta.md).
+[Tableflow: Iceberg & Delta](../../../wiki/concepts/tableflow-iceberg-delta.md).
 
 ---
 
@@ -114,7 +114,7 @@ Per topic, as it gains a Databricks (or other table-format) consumer:
 > Do **not** lifecycle-age Tableflow/Iceberg table files to the Archive access tier — that
 > breaks query access to historical partitions. Scope any Archive-tier lifecycle policy to
 > raw connector-landed Parquet only (consistent with
-> [Archival Storage for Long-Retention Topics](../../wiki/patterns/archival-storage-long-retention-topics.md)).
+> [Archival Storage for Long-Retention Topics](../../../wiki/patterns/archival-storage-long-retention-topics.md)).
 
 ---
 

@@ -349,9 +349,9 @@ resolution gap:
 
 ## Related
 
-- [wiki/patterns/flink-coe-aws-privatelink-refarch.md](../../wiki/patterns/flink-coe-aws-privatelink-refarch.md) —
+- [wiki/patterns/flink-coe-aws-privatelink-refarch.md](../../../wiki/patterns/flink-coe-aws-privatelink-refarch.md) —
   reference-architecture framing (Enterprise vs Dedicated gateway model, DevOps/CI-CD-over-PrivateLink pattern)
-- [wiki/concepts/confluent-cloud-private-networking.md](../../wiki/concepts/confluent-cloud-private-networking.md) —
+- [wiki/concepts/confluent-cloud-private-networking.md](../../../wiki/concepts/confluent-cloud-private-networking.md) —
   gateway mechanics and per-tier connectivity matrix
-- [outputs/runbooks/terraform-cicd-confluent-private-networking-runbook.md](terraform-cicd-confluent-private-networking-runbook.md) —
+- [outputs/runbooks/terraform-cicd-private-networking/terraform-cicd-confluent-private-networking-runbook.md](../terraform-cicd-private-networking/terraform-cicd-confluent-private-networking-runbook.md) —
   the in-VPC CI/CD runner model that consumes this same private endpoint for `confluent_flink_statement` deploys
