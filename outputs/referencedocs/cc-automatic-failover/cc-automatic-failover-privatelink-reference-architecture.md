@@ -10,7 +10,7 @@ Automatic Failover pairs two PrivateLink clusters in different regions over one 
 
 Automatic Failover pairs two Dedicated or Enterprise clusters in different regions, keeps them in sync with a bidirectional cluster link, and promotes the secondary with one failover call [1]. Confluent documents it as Limited Availability and usable in production, except in AWS `us-west-2` and on clusters with more than 1,000 active consumer groups [1]. The OpenAPI specification still tags the switchover API Early Access [15]. This paper follows the tutorial's status, and the platform team should get the production status confirmed in writing before the section 7.9 gates. This paper covers the case where both clusters use PrivateLink. Confluent requires both endpoints to be the same networking type [1].
 
-We recommend Automatic Failover for regional DR of stateless Kafka 4.0 clients that authenticate with a Global API key or OAuth. Stateful applications join once their app team's state plan passes the pilot (section 4.4). Build it with the REST API. Prove it in non-production with a planned and an unplanned failover before any production client moves. Tier-1 means a workload whose recovery point or recovery time is set by regulation or a contract. The customer's risk or architecture board assigns the tier. Tier-1 workloads stay on manual Cluster Linking DR (section 9) until Confluent publishes a written RTO and the section 7.9 gates pass. Manual DR uses the same link rules, so moving to Automatic Failover later adds a pair to the existing link instead of rebuilding it.
+We recommend Automatic Failover for regional DR of stateless Kafka 4.0 clients that authenticate with a Global API key, OAuth or mTLS. Stateful applications join once their app team's state plan passes the pilot (section 4.4). Build it with the REST API. Prove it in non-production with a planned and an unplanned failover before any production client moves. Tier-1 means a workload whose recovery point or recovery time is set by regulation or a contract. The customer's risk or architecture board assigns the tier. Tier-1 workloads stay on manual Cluster Linking DR (section 9) until Confluent publishes a written RTO and the section 7.9 gates pass. Manual DR uses the same link rules, so moving to Automatic Failover later adds a pair to the existing link instead of rebuilding it.
 
 Four points shape the design:
 
@@ -31,12 +31,12 @@ The pair moves the data and the DNS answer, but clients follow only if their net
 2. **The link uses each cluster's own bootstrap, never the global URL.** Confluent warns that a global endpoint in a link configuration makes every topic fail [1].
 3. **Clients use only the global URL.** No client config names a member cluster's own bootstrap [1].
 4. **Every client network reaches both regions.** Each network needs a private path, private DNS and return routes to both regions' endpoints (section 6).
-5. **Credentials work on both clusters.** Global API keys or OAuth are the supported client authentication methods. Role bindings must be created on both clusters, because ACLs sync through the link and role bindings don't [1].
+5. **Credentials work on both clusters.** Global API keys and OAuth are the documented client authentication methods [1], and Confluent has confirmed mTLS directly (section 4.3). Role bindings must be created on both clusters, because ACLs sync through the link and role bindings don't [1].
 6. **Planned failover first.** Escalate to unplanned only after the threshold in section 5.2 is crossed, and accept the data loss that comes with it.
 7. **No RESTORE until every record on cluster A is recovered, replayed or written off.** RESTORE truncates unmirrored data on cluster A, and the loss is permanent [1].
-8. **Only configurations Confluent documents as supported go above development.** Anything in section 3.2 marked Not supported or Not documented stays out of QA, pre-production and production until Confluent documents it or confirms it in writing.
+8. **Only configurations Confluent documents as supported, or confirms as supported, go above development.** Anything in section 3.2 marked Not supported or Not documented stays out of QA, pre-production and production until Confluent documents it or confirms it in writing.
 
-Status labels used in this paper: **Supported** means documented. **Supported with conditions** means documented, with a stated condition. **Not supported** means Confluent documents a restriction or excludes the case. **Not documented** means Confluent is silent, so the case is blocked until Confluent confirms it in writing. Status was checked against the Confluent documentation on 2026-12-03.
+Status labels used in this paper: **Supported** means documented. **Supported with conditions** means documented, with a stated condition. **Not supported** means Confluent documents a restriction or excludes the case. **Not documented** means Confluent is silent, so the case is blocked until Confluent confirms it in writing. **Supported (confirmed by Confluent)** means Confluent confirmed support directly, but the public documentation doesn't say so yet. Status was checked against the Confluent documentation on 2026-12-03.
 
 | Topic | Type | Covered in |
 |---|---|---|
@@ -58,13 +58,13 @@ This table decides which application profiles can use Automatic Failover. Each r
 
 | Application profile | Decision | Reason and conditions | Section |
 |---|---|---|---|
-| Stateless producer or consumer, Kafka client 4.0 or later, OAuth or Global API key | Yes, with conditions | Global URL moves without a deploy. Conditions: role bindings on both clusters, a duplicate-tolerant design, network checks passed from the app's network | 4.2, 6 |
-| Stateless producer or consumer on librdkafka (C/C++) | Yes, with conditions | Global API key only. C/C++ clients don't support OAuth [14]. Conditions as above | 4.2 |
+| Stateless producer or consumer, Kafka client 4.0 or later, OAuth, Global API key or mTLS | Yes, with conditions | Global URL moves without a deploy. Conditions: role bindings on both clusters, a duplicate-tolerant design, network checks passed from the app's network | 4.2, 6 |
+| Stateless producer or consumer on librdkafka (C/C++) | Yes, with conditions | Global API key or mTLS. C/C++ clients don't support OAuth [14]. Conditions as above | 4.2, 4.3 |
 | JavaScript (Node.js) client | Yes, with conditions | Global API key only. OAuth for the Kafka client isn't confirmed | 4.2 |
 | Stateless app on Kafka client older than 4.0 | No | Requires Kafka 4.0 clients. Stays on manual DR | 3.3 |
 | REST API client (Kafka REST Proxy, HTTP produce or consume) | No | Excluded by the tutorial, which doesn't define "REST API clients" further. Stays on manual DR | 3.3 |
-| mTLS client, including a certificate identity pool | No, for upper environments | Works in a pilot, not supported. Move to OAuth or a Global key, or stay on manual DR | 4.3 |
-| Client on a cluster-scoped API key | No | Cluster-scoped keys can't fail over. Move to a Global key or OAuth | 3.3 |
+| mTLS client (Java or librdkafka, Kafka client 4.0 or later), with a certificate identity pool | Yes, with conditions | Supported, confirmed directly by Confluent (December 2026), not yet in the tutorial. Conditions: the identity pool's role bindings on both clusters, and the conditions in the first row | 4.3 |
+| Client on a cluster-scoped API key | No | Cluster-scoped keys can't fail over. Move to a Global key, OAuth or mTLS | 3.3 |
 | Kafka Streams, ksqlDB or Flink statements | Yes, with an app-owned state plan | The platform moves topics, offsets and ACLs. The app team owns state rebuild, redeploy and correctness, as it would under any Cluster Linking DR. Moves to the global URL once its plan passes the pilot | 4.4 |
 | Fully managed connector | Yes, with conditions | Topics move, offsets don't. Offsets are retrieved through the connector offsets API and applied by hand on the other side | 10 |
 | Any app that depends on Schema Registry | Yes, with conditions | Automatic Failover doesn't move schemas [1]. Schema Linking is reversed by hand [12], and every app depends on it. Conditions: the section 7.7 sequence is rehearsed | 7.7 |
@@ -118,7 +118,7 @@ Every client network needs a path to both regions. The global URL follows the ac
 
 ### 3.1 Where the design fits
 
-The design fits stateless producers and consumers on Kafka 4.0 clients in a supported region, with Global keys or OAuth. Stateful applications fit once their app team's state plan passes the pilot (section 4.4). The eligibility table in section 1.2 gives the case-by-case decision. The design also fits teams already running manual Cluster Linking DR, because a pair can be added to an existing link that meets the prerequisites (section 9).
+The design fits stateless producers and consumers on Kafka 4.0 clients in a supported region, with Global keys, OAuth or mTLS. Stateful applications fit once their app team's state plan passes the pilot (section 4.4). The eligibility table in section 1.2 gives the case-by-case decision. The design also fits teams already running manual Cluster Linking DR, because a pair can be added to an existing link that meets the prerequisites (section 9).
 
 ### 3.2 Not supported or not documented
 
@@ -126,7 +126,6 @@ These configurations are blocked for this design. Some look as if they should wo
 
 | Configuration | Status | What Confluent documents | Do instead | Covered in |
 |---|---|---|---|---|
-| **mTLS clients, including a certificate identity pool** | Not supported | Clients "must authenticate using OAuth or Global API keys" [1]. Worked in a pilot when the identity pool had role bindings on both clusters | Global key or OAuth above development. Keep mTLS clients on manual DR | 4.3 |
 | **Switchover pair without an endpoint pair** | Not documented | Every documented setup creates an endpoint pair for the global URL [1] | The endpoint pair, or manual DR where the public lookup isn't allowed | 4.1 |
 | **A third cluster with its own link to or from a member** | Not supported | Members can't be the destination of another link, and a source-initiated link from a member to a third cluster is excluded [1]. See 3.4 | Keep the feed off the members, or use manual DR | 3.4 |
 | **Recovering the lagged records from the stored offsets** | Supported with conditions | The tutorial's restore section points to the manual DR recovery steps, which use the failover offsets [1][5]. Recording the offsets every minute is a field recommendation, not documented product behavior | Store offsets in steady state (5.1). Agree the recovery path with Support before go-live | 5.4 |
@@ -141,7 +140,7 @@ These configurations are blocked for this design. Some look as if they should wo
 | **One PrivateLink cluster and one public cluster** | Not supported | "Endpoint pairs must be matching networking type" [1] | Make both clusters private |
 | **More than 1,000 active consumer groups** | Not supported | Not supported above the limit [1] | Split workloads across pairs, or manual DR |
 | **Kafka client older than 4.0, or REST API clients** | Not supported | Clients must be Kafka 4.0 or later. REST API clients are excluded [1] | Upgrade the client library, or stay on manual DR |
-| **Cluster-scoped API keys** | Not supported | "Cluster-scoped API keys cannot fail over" [1] | Global key or OAuth |
+| **Cluster-scoped API keys** | Not supported | "Cluster-scoped API keys cannot fail over" [1] | Global key, OAuth or mTLS |
 | **Exactly-once pipelines across failover** | Not supported | The link doesn't support transactions and can leave hung transactions on failover [1] | At-least-once delivery with idempotent consumers |
 | **Kafka Streams, ksqlDB, Flink, managed connectors** | Supported with conditions | Each is failed over by hand. State rebuild time counts toward RTO (section 4.4). Fully managed connector offsets aren't replicated. Self-managed connector offsets are, because they live in regular topics [1] | An app-owned state plan per component (section 4.4) |
 | **Subset DR, where only some topics are protected** | Not supported | The link must replicate all topics it manages [1] | A dedicated pair, or manual DR with topic filters |
@@ -170,7 +169,7 @@ Standardizing on Cluster Linking means many links run at once. The tutorial rest
 | **Existing links** | Neither member is a link destination, has another bidirectional link, or is the source of a source-initiated link (3.4) | [1] |
 | **Topics on cluster B** | Mirror topics take the source topic's name. Cluster B must be empty of producers and consumers at pairing [1] | [1][8] |
 | **Secondary state** | No producers, consumers or active consumer groups on cluster B at pairing (section 7.5) [1] | [1] |
-| **Clients** | Kafka 4.0 or later, Global keys or OAuth, role bindings on both clusters | [1] |
+| **Clients** | Kafka 4.0 or later, Global keys, OAuth or mTLS (section 4.3), role bindings on both clusters | [1] |
 | **BYOK** | If enabled, configured on both clusters before pairing [1] | [1] |
 | **Billing** | Billing starts December 1, 2026. The docs give no price or formula (section 10) | [1] |
 
@@ -198,12 +197,12 @@ Which apps can move depends on language and auth. The tutorial lists Java, librd
 
 | Client | OAuth minimum (docs) | Usable under Automatic Failover |
 |---|---|---|
-| Java | Kafka client 4.1.0 for the client credential properties used below. 4.0.x uses JAAS options [13] | OAuth or Global key |
-| Python (confluent-kafka) | 2.0.0 | OAuth or Global key |
-| .NET (Confluent.Kafka) | 2.0.0 | OAuth or Global key |
-| Go (confluent-kafka-go) | 2.0.0, with librdkafka 1.9.2 | OAuth or Global key |
+| Java | Kafka client 4.1.0 for the client credential properties used below. 4.0.x uses JAAS options [13] | OAuth, Global key or mTLS |
+| Python (confluent-kafka) | 2.0.0 | OAuth, Global key or mTLS |
+| .NET (Confluent.Kafka) | 2.0.0 | OAuth, Global key or mTLS |
+| Go (confluent-kafka-go) | 2.0.0, with librdkafka 1.9.2 | OAuth, Global key or mTLS |
 | JavaScript (Node.js) | The OAuth page covers Schema Registry clients, not the Kafka client | Global key only, until OAuth for the Kafka client is confirmed |
-| C/C++ (librdkafka) | Not supported. C/C++ clients "do not yet support OAuth" [14] | Global key only |
+| C/C++ (librdkafka) | Not supported. C/C++ clients "do not yet support OAuth" [14] | Global key or mTLS |
 
 The Global key configuration for any supported client:
 
@@ -271,23 +270,54 @@ As a JVM practice, cache DNS answers for seconds, not forever (`networkaddress.c
 
 > **Recommendation for app teams:** Keep `enable.idempotence=true`. It removes duplicates from retries within one producer session. Confluent doesn't document what idempotence covers across a failover. Our inference is that a producer session belongs to one cluster, so a batch retried across the cut can land twice. Consumers that need exactly-once results deduplicate on a business key the application owns, such as payment ID plus event type. Offsets change at failover, so they can't be the key. To test: in the pilot, produce sequence-numbered records through a planned and an unplanned failover and count duplicates per partition. The DR plan states the measured rate.
 
-### 4.3 mTLS clients (not supported)
+### 4.3 mTLS clients (supported, confirmed by Confluent)
 
-mTLS isn't a supported client authentication method for Automatic Failover. Confluent states that clients must authenticate with OAuth or Global API keys [1]. Don't move an mTLS client onto the global URL in QA, pre-production or production, and don't plan an upper-environment design that depends on it.
+mTLS is a supported client authentication method for Automatic Failover. Confluent confirmed this directly in December 2026. The public tutorial hasn't caught up: on 2026-12-08 it still said clients must authenticate with OAuth or Global API keys [1]. Until the tutorial changes, the confirmation is the support record, so the platform team keeps it on file with the DR standard.
 
-It works technically. In a pilot, an mTLS client on the global URL authenticated against the active cluster and followed a failover to the other cluster, with no configuration change. The client CA is uploaded once to the organization, and a certificate identity pool belongs to that CA with no cluster in its path [9][10]. The same certificate therefore authenticates as the same identity pool principal on both clusters.
+mTLS follows a failover because nothing in it is tied to one cluster. The client CA is uploaded once to the organization, and a certificate identity pool belongs to that CA, not to a cluster [9][10]. The same certificate therefore authenticates as the same identity pool principal on both clusters. In a pilot, an mTLS client on the global URL authenticated against the active cluster and followed a failover to the other cluster with no configuration change.
 
-The condition is authorization. The identity pool needs its role bindings on both clusters, the same as any other principal, because role bindings don't sync over the link [1]. A pool bound only on cluster A would authenticate on cluster B after failover and then be denied on every topic and group. Create the pool's bindings on both clusters when the pool is created, and check them before the failover call.
+The condition is authorization. The identity pool needs its role bindings on both clusters, the same as any other principal, because role bindings don't sync over the link [1]. A pool bound only on cluster A authenticates on cluster B after failover and is then denied on every topic and group. Create the pool's bindings on both clusters when the pool is created, and check them before every failover call. A certificate can match the filters of more than one identity pool, and the client then gets the union of their permissions [9]. Every pool a certificate matches needs the same bindings on both clusters, or the client's access changes at failover.
 
-Each part is documented, but the combination isn't, so an incident on it has no support path. For that reason it stays in development.
+mTLS has narrower scope than a Global key or OAuth [9]:
 
-What to do instead:
+- Only Java and librdkafka-based Kafka clients (Python, Go, .NET, C/C++) use it. Schema Registry, ksqlDB, Flink and the Kafka REST APIs don't accept it, so an mTLS app still needs a Schema Registry credential (API key or OAuth).
+- Both members must be a cluster type that supports mTLS: Dedicated on any cloud, or Enterprise on AWS or Azure.
+- librdkafka clients need the signing CA in the client certificate chain, or the TLS handshake fails. A librdkafka client configured with both `SASL_SSL` and a client certificate fails the handshake once the organization has a CA.
 
-1. Move Automatic Failover clients to Global API keys or OAuth. OAuth is the closer match for teams that chose mTLS to avoid shared secrets, because one OAuth identity works on both clusters [1].
-2. Keep clients that must stay on mTLS on manual Cluster Linking DR (section 9). There, mTLS works against each cluster's own bootstrap and cutover is a configuration change. mTLS is documented for Java and librdkafka clients only, and Schema Registry, ksqlDB, Flink and the Kafka REST APIs don't accept it [9].
-3. Raise mTLS support with the Confluent product team and share the pilot result. A passing pilot doesn't make the method supported.
+The Java configuration keeps the shared settings from section 4.2 and replaces the three SASL lines with a keystore:
 
-> **Recommendation for the platform team:** Record mTLS as working but unsupported for Automatic Failover in the DR standards, with the both-cluster role binding rule. No team plans an upper-environment rollout on it. Revisit when Confluent adds mTLS to the documented client authentication methods, and recheck the tutorial's prerequisites before each environment promotion.
+```properties
+# Java producers and consumers. The only bootstrap a client uses
+bootstrap.servers=glkc-<sw-id>-<se-id>.global.glb.confluent.cloud:9092
+# mTLS: TLS with a client certificate, no SASL
+security.protocol=SSL
+# Client certificate and key. The identity pool maps this certificate to the same principal on both clusters
+ssl.keystore.location=/etc/kafka/secrets/<app>.client.keystore.p12
+ssl.keystore.type=PKCS12
+ssl.keystore.password=<keystore password>
+ssl.key.password=<key password>
+metadata.recovery.strategy=rebootstrap
+metadata.recovery.rebootstrap.trigger.ms=30000
+```
+
+librdkafka-based clients use PEM files instead of a keystore:
+
+```properties
+# Python, Go, .NET and C/C++ clients on librdkafka
+bootstrap.servers=glkc-<sw-id>-<se-id>.global.glb.confluent.cloud:9092
+security.protocol=SSL
+# The chain in this file must include the signing CA, or the handshake fails [9]
+ssl.certificate.location=/etc/kafka/secrets/<app>.client.chain.pem
+ssl.key.location=/etc/kafka/secrets/<app>.client.key.pem
+ssl.key.password=<key password>
+# Same recovery settings as section 4.2
+metadata.recovery.strategy=rebootstrap
+metadata.recovery.rebootstrap.trigger.ms=30000
+```
+
+The producer and consumer settings in section 4.2 apply unchanged.
+
+> **Recommendation for the platform team:** Record mTLS as supported for Automatic Failover in the DR standard, citing Confluent's direct confirmation (date and Confluent contact) because the tutorial doesn't list it yet. Ask Confluent for the confirmation in writing if it came by call, and for the date the tutorial will change. Enforce the both-cluster role binding rule for every certificate identity pool. To test: in the pilot, fail over and back with an mTLS client on Java and one on librdkafka (add Confluent's JavaScript client if any app uses mTLS on it, because the mTLS page names only Java and librdkafka clients), and confirm each authenticates and reads on both clusters with no configuration change. Revisit when the tutorial adds mTLS to the client authentication methods, and recheck its prerequisites before each environment promotion.
 
 ### 4.4 Stateful applications
 
@@ -603,7 +633,7 @@ Automatic Failover doesn't manage Schema Registry [1]. Schema Linking runs as it
 
 Non-interactive runs: exporter pause, create and resume are available through the Schema Registry REST API [12]. Mode changes run through Terraform [12]. The CLI needs `confluent login` for interactive use. Confluent doesn't document whether a CLI API key login exists, so the CI path uses REST and Terraform only. Every app depends on this sequence, so it is rehearsed in the pilot with the owner named above.
 
-Create every client role binding on both clusters, and move the pilot's clients to Global API keys or OAuth with the configuration in section 4.2. Done when a test client authenticates and reads from both clusters with the same credentials.
+Create every client role binding on both clusters, and move the pilot's clients to Global API keys, OAuth or mTLS with the configuration in sections 4.2 and 4.3. Done when a test client authenticates and reads from both clusters with the same credentials.
 
 ### 7.8 Phase 6: pilot in non-production
 
@@ -629,7 +659,7 @@ Production clients move only after these gates pass, in this order:
 4. The production schema exporters are running, and client role bindings exist on both production clusters.
 5. Confluent Support has confirmed in writing the request path, severity and turnaround for the recovery allow-list (section 5.4). The documented link delete (section 7.4, step 5) has run in non-production without a stuck link.
 
-After the gates, move one app at a time. Change its `bootstrap.servers` and credentials to the global URL and its Global key. Rollback is to revert the app to its cluster bootstrap and old key, and keep the old key until the app proves the new one.
+After the gates, move one app at a time. Change its `bootstrap.servers` and credentials to the global URL and its Global key, OAuth identity or client certificate. Rollback is to revert the app to its cluster bootstrap and old credentials, and keep the old credentials until the app proves the new ones.
 
 ## 8. Failure modes
 
@@ -664,9 +694,9 @@ Manual Cluster Linking DR is Confluent's documented active-passive switchover [2
 | **Product status** | Limited Availability, billed from 2026-12-01 [1] | Standard Cluster Linking workflow [2][5] |
 | **Published RTO or SLA** | None | None |
 
-Manual DR is the right answer today where region policy excludes Automatic Failover, where public DNS lookups are prohibited, or where every record must be recoverable without a vendor dependency. Build it to Automatic Failover's rules in section 1.1: bidirectional, `OUTBOUND`, all topics, offset and ACL sync, Global keys and Kafka 4.0 clients. Moving to Automatic Failover then adds a pair and an endpoint on top of the existing link. Confluent supports that because the pair is created on an existing cluster link that meets the prerequisites [1].
+Manual DR is the right answer today where region policy excludes Automatic Failover, where public DNS lookups are prohibited, or where every record must be recoverable without a vendor dependency. Build it to Automatic Failover's rules in section 1.1: bidirectional, `OUTBOUND`, all topics, offset and ACL sync, Global keys, OAuth or mTLS, and Kafka 4.0 clients. Moving to Automatic Failover then adds a pair and an endpoint on top of the existing link. Confluent supports that because the pair is created on an existing cluster link that meets the prerequisites [1].
 
-> **Recommendation for the platform team:** Build the manual DR link to every Automatic Failover prerequisite from day one, including Global keys or OAuth for clients, so adding the pair later is a supported step rather than a rebuild. To test: in non-production, create a pair on a manual DR link built this way. It reaches `READY_TO_FAILOVER` without recreating the link.
+> **Recommendation for the platform team:** Build the manual DR link to every Automatic Failover prerequisite from day one, including Global keys, OAuth or mTLS for clients, so adding the pair later is a supported step rather than a rebuild. To test: in non-production, create a pair on a manual DR link built this way. It reaches `READY_TO_FAILOVER` without recreating the link.
 
 ## 10. Points to plan for
 
@@ -676,8 +706,8 @@ Manual DR is the right answer today where region policy excludes Automatic Failo
 | **Schema Registry** | Not managed by Automatic Failover. Schema Linking runs as its own link. The reversal sequence is in section 7.7 [12]. |
 | **Fully managed connectors** | Offsets aren't replicated by the link. The tutorial documents retrieving them through the connector offsets API [1]. Applying them on the other side is the platform team's step. |
 | **Kafka Streams, ksqlDB and Flink** | The app team's state plan in section 4.4, with the measured rebuild time in the app's RTO. |
-| **Credentials** | Global API keys or OAuth for clients. Set `prevent_destroy` on the cluster link resource. Rotate the link's Global key by the provider's procedure: create a new key, update the link's credentials, apply, then remove the old key [16]. |
-| **mTLS clients** | Works when the identity pool has role bindings on both clusters, but isn't supported (section 4.3). Inventory them early. |
+| **Credentials** | Global API keys, OAuth or mTLS for clients. Set `prevent_destroy` on the cluster link resource. Rotate the link's Global key by the provider's procedure: create a new key, update the link's credentials, apply, then remove the old key [16]. |
+| **mTLS clients** | Supported, confirmed directly by Confluent, not yet in the tutorial. The identity pool needs role bindings on both clusters (section 4.3). Inventory mTLS clients early and keep the confirmation on file. |
 | **DNS caching** | Client and resolver caching add to client failover time. Set short JVM DNS caching and check sidecar caches. |
 | **Billing** | Billing starts December 1, 2026 [1]. The docs give no price or formula. Get the rate and the mirror storage cost from the account team. Size cluster B with the same CKUs as cluster A [1]. |
 
@@ -685,13 +715,13 @@ Manual DR is the right answer today where region policy excludes Automatic Failo
 
 1. The platform team builds phases 0 to 5 in non-production, including the endpoint pair, and runs the pilot (phase 6) before any production client moves.
 2. The network team runs the section 6 checks from every client network against both regions and closes the gaps.
-3. The platform team gets written confirmation from Confluent of the production status, the recovery allow-list path and the Support path for a stuck link, before the section 7.9 gates.
+3. The platform team gets written confirmation from Confluent of the production status, the recovery allow-list path and the Support path for a stuck link, before the section 7.9 gates. File the mTLS support confirmation with them (section 4.3).
 4. App teams inventory client versions, credential types, stateful components against section 1.2, and each record type's idempotency against the test in section 5.4.
 5. The incident owner adds sections 5.2 to 5.4 to the incident runbook, with thresholds set from the pilot, and names who may trigger failover, who opens the Support case and who signs off RESTORE.
 
 ## 12. Sources
 
-Statements in this document come from the Confluent and Apache Kafka documentation below. Confluent text was checked on 2026-12-03 against the Automatic Failover tutorial [1], the switchover and cluster link API definitions [3][15], the cluster link and mirror topic pages [7][8], the PrivateLink DNS page [6], the private networking page [4], the manual DR tutorial [5], the Schema Linking documentation [12], the OAuth client pages [13][14] and the Terraform provider documentation [16]. Support status should be rechecked before each environment promotion. Where the documentation doesn't state something, a recommendation callout says so, or the pilot tests it (section 7.8).
+Statements in this document come from the Confluent and Apache Kafka documentation below. Confluent text was checked on 2026-12-03 against the Automatic Failover tutorial [1], the switchover and cluster link API definitions [3][15], the cluster link and mirror topic pages [7][8], the PrivateLink DNS page [6], the private networking page [4], the manual DR tutorial [5], the Schema Linking documentation [12], the OAuth client pages [13][14] and the Terraform provider documentation [16]. mTLS support for Automatic Failover comes from a direct confirmation by Confluent in December 2026, not from the documentation. On 2026-12-08 the tutorial still listed only OAuth and Global API keys [1]. Support status should be rechecked before each environment promotion. Where the documentation doesn't state something, a recommendation callout says so, or the pilot tests it (section 7.8).
 
 | Ref | Confluent document | URL |
 |---|---|---|
